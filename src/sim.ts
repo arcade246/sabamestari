@@ -100,6 +100,7 @@ export type World = Pad & {
   autopilot: boolean; // tekoäly ohjaa myös kotijoukkuetta
   shots: { home: number; away: number }; // kaikki laukaisuyritykset
   onGoal: Record<Team, number>; stats: Record<Team, Record<number, Stat>>; // laukaukset kohti maalia, tilastot pelinumeron mukaan
+  fouls: Record<Team, Record<number, number>>; // aiheutetut vapaalyönnit pelinumeron mukaan
   chain: Record<Team, number[]>; goal: { team: Team; by: number; assist: number | null } | null; // palloa peräkkäin pelanneet, viimeisin maali
   players: Player[]; bench: Record<Team, Identity[]>; ball: Ball; time: number;
   score: { home: number; away: number };
@@ -229,6 +230,7 @@ export const FOUL = {
   hard: { beside: 0.28, front: 0.4, behind: 0.75, penalty: 0.4 },
   shoulder: { beside: 0.04, front: 0.12, behind: 0.35, penalty: 0.12 },
   poke: { front: 0.015, behind: 0.1, trip: 0.8, penalty: 0.1 },
+  repeat: 0.1, // jokainen aiempi vapaalyönti nostaa pelaajan jäähyn todennäköisyyttä näin paljon
   shove: 0.55, offBall: 0.25, boards: 0.3, tired: 0.6, chance: 0.2, // pallottomaan, laidan lähellä, väsyneenä, maalipaikan esto
 };
 /** Pelaajan joukkueen jäähyt ovat harvinaisempia (mine), ja osa ohjattavan rikkeistä onkin puhtaita riistoja (clean). */
@@ -261,7 +263,7 @@ export const FALL = { min: 1, max: 2, rise: 0.4 };
 
 export const KEEPER = {
   out: 0.8, walk: 3, reaction: 0.12, slow: 0.15, slip: 0.08, legs: 0.25, anticipate: 0.42, lunge: 3.1, body: 0.35, post: 0.55, arm: 0.7, top: 1.2, holdTime: 0.9,
-  wait: 3, ready: 0.25,                              // pelaajan maalivahti odottaa syöttöä enintään näin kauan (s)
+  wait: 3, ready: 0.25,                              // pelaajan maalivahdilla on näin monta todellista sekuntia aikaa syöttää, muuten vastustaja lyö sisään kulmasta
   grabSlow: 0.2, grabFast: 0.06,                     // pallo jää kiinni, muuten rebound
   farSlip: 0.12, nearSlip: 0.05, nearLegs: 0.1, nearBody: 0.12, nearArm: 0.12, // kolmannelta neljännekseltä läpi useammin, läheltä harvemmin
 };
@@ -297,7 +299,7 @@ export function createWorld(ai = true): World {
   const w: World = {
     guest: null, penalties: [], ref: { x: 2.6, y: 0, vx: 0, vy: 0, facing: Math.PI, stride: 0, side: 1 },
     draw: null, period: 1, clock: MATCH.length, breakTime: 0, over: false, rules: defaultRules(4),
-    restart: null, ai, level: 'hard', rival: 0.5, knockout: false, bumpAt: 0, defence: { home: 1, away: 1 }, box: { home: newBox(), away: newBox() }, tactic: { home: 1, away: 1 }, open: { home: newOpen(), away: newOpen() }, pair: { home: false, away: false }, autoLines: true, shotSpeed: 1, autopilot: false, shots: { home: 0, away: 0 }, onGoal: { home: 0, away: 0 }, stats: { home: {}, away: {} }, chain: { home: [], away: [] }, goal: null,
+    restart: null, ai, level: 'hard', rival: 0.5, knockout: false, bumpAt: 0, defence: { home: 1, away: 1 }, box: { home: newBox(), away: newBox() }, tactic: { home: 1, away: 1 }, open: { home: newOpen(), away: newOpen() }, pair: { home: false, away: false }, autoLines: true, shotSpeed: 1, autopilot: false, shots: { home: 0, away: 0 }, onGoal: { home: 0, away: 0 }, stats: { home: {}, away: {} }, fouls: { home: {}, away: {} }, chain: { home: [], away: [] }, goal: null,
     bench: { home: bench('home'), away: bench('away') },
     players, controlled: 1, time: 0, score: { home: 0, away: 0 }, event: null,
     ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, curve: 0, lob: false, rim: 0, bank: 0, crisp: 0, far: false, shot: null, direct: false, fast: 1, fire: false, zone: 0, last: 'home', kind: 'loose', owner: null },
@@ -1433,6 +1435,10 @@ function judge(w: World, p: Player, o: Player, chance: number, severity: number,
   // Maalipaikan estäminen tuo jäähyn herkemmin
   if (Math.hypot(o.x, o.y + goalDir(p.team) * GOAL.line) < 9) severity += FOUL.chance;
   if (padOf(w, p.team)) severity *= PENALTY.mine;
+  if (foul) {
+    const n = w.fouls[p.team][p.number] ?? 0;
+    severity += FOUL.repeat * n; w.fouls[p.team][p.number] = n + 1;
+  }
   const penalty = foul && random(w) < severity && w.penalties.filter((k) => k.team === p.team).length < PENALTY.most;
   w.event = foul ? { type: penalty ? 'penalty' : 'foul', team: p.team, time: w.time, who: p.number }
     : { type: 'injury', team: o.team, time: w.time, who: o.number };
@@ -1901,7 +1907,12 @@ function stepKeeper(w: World, k: Player) {
   if (k.hold > 0) {
     // Pallo kiinni: hetken päästä avaus kentälle
     b.x = k.x; b.y = k.y - s * 0.45; b.z = 0.75; b.vx = b.vy = b.vz = 0;
-    if ((k.hold -= DT) <= 0) throwBall(w, k, { x: 0, y: 0 });
+    const c = padOf(w, k.team);
+    if ((k.hold -= c ? realDT(w) : DT) > 0) return;
+    if (!c || c.hold || !w.ai) { throwBall(w, k, c?.hold?.aim ?? { x: 0, y: 0 }); return; } // syöttönappi ehti jo pohjaan
+    k.hold = 0;
+    w.event = { type: 'late', team: k.team, time: w.time };
+    startRestart(w, other(k.team), b.x || 1, s * GOAL.line, null);
     return;
   }
 

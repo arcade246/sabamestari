@@ -663,9 +663,11 @@ function drawPens() {
   }
   list.forEach((k, i) => led(hud.pens.children[i].firstElementChild as HTMLElement, minutes(k.left, 1)));
 }
-/** Oman joukkueen pelaajatilastot: avataan plusnapista. */
+/** Oman joukkueen pelaajatilastot: näkyvissä, ellei pelaaja piilota niitä. Valinta muistetaan. */
 let statsKey = '';
 function drawStats() {
+  hud.stats.hidden = !store.stats || drill !== null || !world.ai; // harjoitukset eivät kerrytä tilastoja
+  $('#more').hidden = drill !== null || !world.ai;
   if (hud.stats.hidden) return;
   const on = new Set(world.players.slice(0, 6).map((p) => p.number));
   const rows = cards.home.map((c) => ({ n: c.number, name: shortName(c.name), on: on.has(c.number), s: world.stats.home[c.number] ?? emptyStat() })), now = JSON.stringify(rows);
@@ -683,9 +685,13 @@ function drawStats() {
 }
 $('#more').addEventListener('pointerdown', (e) => e.preventDefault()); // näppäimistö jää pelille
 $('#more').onclick = () => {
-  hud.stats.hidden = !hud.stats.hidden;
-  $('#more').setAttribute('aria-expanded', String(!hud.stats.hidden)); $('#more').textContent = hud.stats.hidden ? '+' : '-'; $('#more').blur();
+  store.stats = !store.stats; saveStore(store); showMore(); $('#more').blur();
 };
+function showMore() {
+  $('#more').setAttribute('aria-expanded', String(store.stats)); $('#more').textContent = store.stats ? '-' : '+';
+  $('#more').title = store.stats ? 'Piilota pelaajatilastot' : 'Näytä pelaajatilastot'; $('#more').setAttribute('aria-label', $('#more').title);
+}
+showMore();
 const key = (a: keyof typeof store.keys) => keyName(store.keys[a])!.toUpperCase();
 function drawHud() {
   $('#replay').hidden = $('#dim').hidden = !replay.on; fullButton.hidden = !canFull || replay.on; $('#mute').hidden = replay.on; $('.bar').hidden = replay.on || menu.isOpen;
@@ -703,7 +709,7 @@ function drawHud() {
   let text = show ? CALLS[e.type] : hint, cls: string = show ? e.type : hint ? 'hint' : '';
   if (show && e.type === 'draw') text = e.team === 'home' ? 'ALOITUS VOITETTU!' : 'VASTUSTAJA VEI ALOITUKSEN';
   if (show && e.type === 'early') text = e.team === 'home' ? 'LIIAN AIKAISIN!' : 'VASTUSTAJA HÄTÄILI!';
-  if (show && e.type === 'foul') text = `RIKE! ${e.who} ${who(e.team, e.who)}`;
+  if (show && e.type === 'foul') { const n = world.fouls[e.team][e.who!] ?? 1; text = `${n > 1 ? `${n}. ` : ''}RIKE! ${e.who} ${who(e.team, e.who)}`; }
   if (show && e.type === 'penalty') text = `JÄÄHY ${world.rules.penalty} S! ${e.who} ${who(e.team, e.who)}`;
   if (show && e.type === 'injury') text = `LOUKKAANTUMINEN! ${e.who} ${who(e.team, e.who)}`;
   if (show && e.type === 'goal' && world.goal) text = `MAALI!\n${world.goal.by} ${who(e.team, world.goal.by)}${world.goal.assist === null ? '' : ` (${who(e.team, world.goal.assist)})`}`;
@@ -711,6 +717,12 @@ function drawHud() {
   if (d) {
     cls = d.stage === 'live' ? 'now' : d.stage === 'wait' ? 'count' : 'hint';
     text = d.stage === 'live' ? 'NYT!' : d.stage === 'wait' ? `${Math.ceil(d.whistle - d.t)}\nVALITSE SUUNTA, PILLISTÄ ${key('pass')}` : replay.on ? '' : 'ALOITUS';
+  }
+  // Maalivahdin aika syöttää: iso laskuri, joka on tärkeämpi kuin torjunnasta kertova teksti
+  const team = keeperHolds(world) ? 'home' : keeperHolds(world, 'away') ? 'away' : null;
+  if (team && world.ai && !d && !r) {
+    const left = Math.ceil(world.players[world.ball.owner!].hold);
+    cls = left > 1 ? 'count big' : 'count big last'; text = `${left}\n${team === 'home' ? `SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : 'VASTUSTAJAN MAALIVAHTI'}`;
   }
   if (world.breakTime > 0) { cls = 'goal'; text = menu.isOpen ? '' : `${world.period > MATCH.periods ? 'JATKOAIKA' : `${world.period}. ERÄ`} PÄÄTTYI`; }
   if (drill?.stage === 'after' && drill.result && !show) { text = VERDICTS[drill.result]; cls = 'hint'; }

@@ -88,7 +88,7 @@ const turnPad = (c: Pad): Pad => ({
 export function turnWorld(w: World): World {
   const r = w.restart, s = w.setPlay, d = w.draw, b = w.ball;
   return { ...w, ...turnPad(w.guest ?? w), guest: turnPad(w),
-    players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats),
+    players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls),
     chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
     ball: { ...at(b), vx: -b.vx, vy: -b.vy, last: foe(b.last), owner: slot(b.owner), shot: b.shot && { ...b.shot, team: foe(b.shot.team) } },
     ref: { ...at(w.ref), vx: -w.ref.vx, vy: -w.ref.vy, facing: half(w.ref.facing), side: -w.ref.side as 1 | -1 },

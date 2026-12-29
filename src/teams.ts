@@ -30,6 +30,9 @@ export const PRESETS: { name: string; kit: Kit }[] = [
   { name: 'Narri', kit: kit('halves', true, 0xf07a28, 0x20356e, 0xf07a28, 0x20356e, 0xf07a28) },
 ];
 
+/** Ensimmäisen käynnistyksen vaihtoehdot: neljä eri kuviota ja väriä. */
+export const STARTERS = ['Klassikko', 'Ampiainen', 'Perinne', 'Liila'].map((n) => PRESETS.find((p) => p.name === n)!);
+
 /** Keksityt vastustajat. rating 0-1. */
 export const RIVALS: Club[] = [
   { name: 'Kuusiniemen Karhut', rating: 0.85, kit: kit('plain', true, 0x7a4a2a, 0xf5d23c, 0x7a4a2a, 0x20242e, 0xf5d23c) },

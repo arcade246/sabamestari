@@ -126,3 +126,22 @@ test('joukkueissa on aina samat 10 kenttäpelaajaa ja enintään kaksi jäähyll
   }
   console.log('loukkaantumisia 6 ottelussa', hurt);
 });
+
+test('jokainen aiheutettu vapaalyönti kasvattaa pelaajan jäähyriskiä', () => {
+  const rate = (before: number) => {
+    let n = 0, pen = 0;
+    for (let s = 1; s <= 700; s++) {
+      const w = createWorld(); w.draw = null; w.seed = s * 3557; if (before) w.fouls.home[w.players[1].number] = before;
+      w.players.forEach((p, i) => { p.ai.think = 9; if (p.role !== 'G' && i !== 1 && i !== 7) { p.x = i < 6 ? -8 : 8; p.y = i < 6 ? 12 + (i % 3) : -12 - (i % 3); } });
+      Object.assign(w.players[7], { x: 0, y: 0, facing: Math.PI / 2 }); Object.assign(w.players[1], { x: 0, y: -1.7, facing: Math.PI / 2 });
+      Object.assign(w.ball, { x: 0, y: 1.4, owner: 7, last: 'away' }); w.controlled = 1;
+      for (let k = 0; k < 30 && !w.restart; k++) step(w, { ...idle, shoot: k === 0 });
+      if (type(w) !== 'foul' && type(w) !== 'penalty') continue;
+      n++; assert.equal(w.fouls.home[w.players[1].number], before + 1);
+      if (type(w) === 'penalty') pen++;
+    }
+    return pen / n;
+  };
+  const r = [0, 2, 5].map(rate); console.log('jäähyn todennäköisyys rikkeestä, kun aiempia on 0, 2 ja 5', r);
+  assert.ok(r[1] > r[0] + 0.1 && r[2] > r[1] + 0.15);
+});

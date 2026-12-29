@@ -17,6 +17,18 @@ const LAST = ('Rantala Kivelä Suomela Hakkarainen Lehtola Koskela Vainio Pesone
   'Manninen Toropainen Ikola Lipponen Hovila Rekola Sallinen Kotila Matikainen Lepistö Pyykkö Hannula Reinikainen').split(' ');
 const ABROAD = ['Linus Bergqvist', 'Tomáš Hruška', 'Marco Zellweger', 'Kristaps Ozolkalns', 'Emil Sandberg', 'Ondřej Malík', 'Jonas Brunnhofer', 'Mats Haugland', 'Rasmus Kjærby', 'Liam Ashcombe', 'Viktor Nordahl', 'Jakub Vrbický',
   'Andris Liepkalns', 'Luca Steinegger', 'Oskar Wikland', 'Piotr Zawilski', 'Noah Fairbanks', 'Kenji Morisaki', 'Matej Kováčik', 'Anton Hallgren', 'Diego Salvatierra', 'Marten Kuusk', 'Lars Hovden', 'Pavel Doležel'];
+/** Sadan pelaajan lista, josta uuden pelaajan oma joukkue arvotaan. */
+export const POOL = (
+  'Aaro Aarnio, Luka Alatalo, Timi Eerola, Erkka Einola, Oiva Erkkilä, Urpo Forsell, Johannes Haavisto, Raimo Haikala, Alvar Halmela, Kristian Harjula, ' +
+  'Taavi Heinola, Eemeli Helenius, Nestori Hietanen, Touko Hiltunen, Jarkko Hirvonen, Perttu Hongisto, Vilho Huhtala, Kai Hyppönen, Sauli Häkli, Arvo Ihalainen, ' +
+  'Mauri Ilvonen, Tomi Immonen, Hermanni Inkinen, Paavo Järvelä, Veikko Kaartinen, Juhani Kaivola, Robin Kalliola, Eliel Kanerva, Leevi Kannisto, Tero Karhula, ' +
+  'Ensio Karjala, Nooa Kaski, Urho Kemppi, Joel Kerola, Pyry Keskitalo, Yrjö Ketola, Kimmo Kiiskinen, Sulo Kivimaa, Daniel Kokkola, Miko Korhola, ' +
+  'Topias Koskimäki, Jani Kotka, Pentti Kujala, Viljo Kulmala, Kaarlo Kurki, Sami Kuuskoski, Anssi Laakso, Martti Lahtinen, Toivo Laine, Heikki Lampela, ' +
+  'Otso Lappi, Valto Lauronen, Jouni Lehmusto, Riku Leino, Eelis Leskelä, Lassi Liimatta, Tarmo Linna, Elmeri Loikkanen, Niklas Lumme, Tuure Luukkonen, ' +
+  'Joakim Majava, Petteri Malinen, Werneri Marjola, Kasper Metsola, Simo Miettunen, Atte Mikkola, Mikko Mäkelä, Tommi Naukkarinen, Ilmari Niemelä, Patrik Niittymaa, ' +
+  'Viljami Norri, Juuso Oinas, Sakari Ollila, Akseli Palola, Markus Peltonen, Tino Perälä, Hannes Pihlaja, Onni Piippo, Uuno Pohjola, Joona Purola, ' +
+  'Reino Pöyry, Benjamin Raatikainen, Lasse Rajala, Tapio Rantanen, Eero Ristola, Niilo Ruokola, Tuukka Saarnio, Jarno Saastamo, Petri Sirola, Väinö Sorvali, ' +
+  'Karri Suvanto, Sebastian Takala, Asko Tammela, Miro Tiihonen, Toni Tuomela, Iiro Uusitalo, Pasi Vahtera, Vesa Vanhala, Jukka Virkki, Saku Ylönen').split(', ');
 const NUMBERS = [9, 10, 17, 4, 6, 1, 22, 8, 13, 5, 3];
 
 const blank = (name: string, number: number): Card => ({ name, number, games: 0, ...emptyStat() });
@@ -30,6 +42,12 @@ export function defaultRoster(club: number): Card[] {
     const number = club < 0 ? n : i === KEEPER_CARD ? [1, 30, 35][t % 3] : n + (((t * 5 + i * 7) % 6) * 10) % 60;
     return blank(abroad === undefined ? `${FIRST[(k * 7 + t) % FIRST.length]} ${LAST[k % LAST.length]}` : ABROAD[abroad], number);
   });
+}
+
+/** Arvo listalta 11 eri nimeä. random antaa luvun 0-1. */
+export function drawNames(random: () => number = Math.random): string[] {
+  const left = [...POOL];
+  return NUMBERS.map(() => left.splice(Math.min(left.length - 1, Math.floor(random() * left.length)), 1)[0]);
 }
 
 export const cleanPlayer = (v: unknown, or: string) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 22) : '') || or;

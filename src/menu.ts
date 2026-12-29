@@ -1,20 +1,20 @@
 // Aloitusnäkymä ja valikot. Tietää valinnoista ja turnauksista, itse ottelun käynnistää main.ts.
 import { BOARDS, FLOORS } from './config.ts';
-import { ANCHOR, playerSprite } from './playerSprites.ts';
+import { ANCHOR, playerSprite, setKit } from './playerSprites.ts';
 import { LEVELS, type Level } from './sim.ts';
 import { FORMATS, createSeason, formatOf, myGame, opponentOf, table, type Kind, type Season } from './season.ts';
 import { ACTIONS, DEFAULT_KEYS, bind, helpLines, keyName, type Action } from './keys.ts';
-import { KEEPER_CARD, PLACES, cleanPlayer, clearStats, defaultRoster, setNumber, type Card } from './players.ts';
+import { KEEPER_CARD, PLACES, cleanPlayer, clearStats, defaultRoster, drawNames, setNumber, type Card } from './players.ts';
 import { P2P, cleanCode } from './p2p.ts';
 import { SHOWN } from './view.ts';
 import { CORNERS, DRILLS, TOTALS } from './drill.ts';
 import { VOLUMES, ADS, LEVEL_IDS, SLOW, TIMES, cleanName, defaultTimes, type Store } from './store.ts';
 import type { Lobby, Options } from './room.ts';
-import { PATTERNS, PRESETS, RIVALS, SWATCHES, hasWidth, hex, inkOn, type Kit } from './teams.ts';
+import { PATTERNS, PRESETS, STARTERS, RIVALS, SWATCHES, hasWidth, hex, inkOn, type Kit } from './teams.ts';
 
 export type Launch = { kind: 'single' } | { kind: 'drill' } | { kind: 'duel'; via: 'lan' | 'host' } | { kind: 'duel'; via: 'join'; code: string } | { kind: Kind };
 type Deps = { store: Store; save: () => boolean; apply: () => void; play: (launch: Launch) => void; resume: () => void; shownNow: () => number; quit: () => void; lan: boolean; lobbySend: (m: { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean }) => void };
-type Screen = 'main' | 'single' | 'drill' | 'cup' | 'league' | 'team' | 'clubs' | 'settings' | 'keys' | 'pause' | 'lobby' | 'start' | 'friend';
+type Screen = 'main' | 'single' | 'drill' | 'cup' | 'league' | 'team' | 'clubs' | 'settings' | 'keys' | 'pause' | 'lobby' | 'start' | 'friend' | 'welcome';
 
 type Child = Node | string | false | null;
 function h(tag: string, props: Record<string, unknown> = {}, ...children: Child[]): HTMLElement {
@@ -46,7 +46,9 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
   let waiting: Action | null = null; // toiminto, jolle odotetaan uutta näppäintä
   const commit = () => { stored = save(); apply(); };
 
-  function go(next: Screen) { screen = next; picking = false; confirm = false; waiting = null; render(false); }
+  function go(next: Screen) {
+    screen = next === 'main' && !store.setup ? 'welcome' : next; // ensimmäisellä kerralla tehdään ensin oma joukkue
+    picking = false; confirm = false; waiting = null; render(false); }
   const button = (text: string, onclick: () => void, cls = '') => h('button', { onclick, class: cls, type: 'button' }, text);
   /** Rivi vaihtoehtoja, joista yksi on valittuna. */
   function choice<T>(label: string, options: { value: T; name: string }[], value: T, set: (v: T) => void, locked = false) {
@@ -67,9 +69,10 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
   }
 
   // ---------- Näkymät ----------
+  const ball = () => h('img', { class: 'ball', src: './komeetta.png', alt: '', draggable: 'false' });
   const views: Record<Screen, () => Child[]> = {
     main: () => [
-      h('h1', {}, 'SÄBÄMESTARI'),
+      ball(), h('h1', {}, 'SÄBÄMESTARI'),
       h('div', { class: 'list' },
         button('Yksittäinen ottelu', () => go('single'), 'big'),
         button(store.seasons.cup && store.seasons.cup.winner === null ? 'Jatka turnausta' : 'Turnaus', () => go('cup'), 'big'),
@@ -123,10 +126,11 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     },
     start: () => {
       const pick = (on: boolean) => () => { answer(on); go('main'); };
-      return [h('h1', {}, 'SÄBÄMESTARI'), h('p', { class: 'mid' }, 'Pelataanko koko näytöllä?'),
+      return [ball(), h('h1', {}, 'SÄBÄMESTARI'), h('p', { class: 'mid' }, 'Pelataanko koko näytöllä?'),
         h('div', { class: 'list' }, button('Koko näyttö', pick(true), 'big go'), button('Ikkunassa', pick(false), 'big')),
         h('p', { class: 'mid' }, 'Voit vaihtaa milloin tahansa oikean yläkulman napista.')];
     },
+    welcome: welcomeView,
     clubs: clubsView,
     pause: () => [
       h('h1', {}, title), detail !== '' && h('p', { class: 'mid' }, detail),
@@ -253,6 +257,34 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
       h('div', { class: 'foot' }, back()),
     ];
   }
+  /** Ensimmäinen käynnistys: joukkueen nimi, peliasu ja arvotut pelaajat. Tallentuu vasta aloitusnapista. */
+  let draft: { name: string; look: number; names: string[] } | null = null;
+  function welcomeView(): Child[] {
+    const d = (draft ??= { name: '', look: 0, names: drawNames() }), numbers = defaultRoster(-1).map((c) => c.number);
+    const views = STARTERS.map((s) => h('canvas', { width: 100, height: 70, 'aria-hidden': 'true' }) as HTMLCanvasElement);
+    queueMicrotask(() => {
+      STARTERS.forEach((s, i) => {
+        const c = views[i].getContext('2d')!; setKit('home', s.kit);
+        ([[4, 'idle', 0], [2, 'run', 2]] as const).forEach(([dir, pose, frame], k) => c.drawImage(playerSprite({ team: 'home', hand: 1, number: 10, pose, dir, frame }), 28 + k * 46 - ANCHOR.x, 58 - ANCHOR.y));
+      });
+      setKit('home', store.kit); // taustalla pelaava joukkue säilyy ennallaan
+    });
+    const done = () => {
+      store.name = cleanName(d.name); Object.assign(store.kit, STARTERS[d.look].kit); d.names.forEach((n, i) => { store.roster[i].name = n; });
+      store.setup = true; draft = null; commit(); go('main');
+    };
+    return [
+      h('h2', {}, 'Tervetuloa! Perusta oma joukkue'),
+      h('form', { class: 'row', onsubmit: (e: Event) => { e.preventDefault(); done(); } }, h('label', { for: 'club' }, 'Joukkueen nimi'), h('input', { type: 'text', id: 'club', maxlength: 20, value: d.name, placeholder: 'Oma joukkue', autocomplete: 'off',
+        oninput: (e: Event) => { d.name = (e.target as HTMLInputElement).value; } })),
+      h('div', { class: 'looks', role: 'group', 'aria-label': 'Peliasu' }, ...STARTERS.map((s, i) => h('button', { type: 'button', 'aria-pressed': d.look === i ? 'true' : 'false', onclick: () => { d.look = i; render(true); } }, views[i], s.name))),
+      h('p', {}, 'Asun värit ja kuviot voit myöhemmin muokata täysin mieleisiksesi: Oma joukkue, Peliasu.'),
+      h('div', { class: 'names' }, ...d.names.map((n, i) => h('span', {}, h('b', {}, String(numbers[i])), ` ${n}${i === KEEPER_CARD ? ' (mv)' : ''}`))),
+      h('p', {}, 'Pelaajat arvottiin sinulle. Nimiä ja numeroita voit muokata kohdassa Oma joukkue, Pelaajat.'),
+      !stored && h('p', { class: 'warn' }, 'Selain ei salli tallennusta: valinnat unohtuvat, kun suljet sivun.'),
+      h('div', { class: 'foot' }, button('Arvo uudet pelaajat', () => { d.names = drawNames(); render(true); }), button('Valmis', done, 'done')),
+    ];
+  }
   function teamView(): Child[] {
     const kit = store.kit, canvas = h('canvas', { class: 'kit', width: 272, height: 74, role: 'img', 'aria-label': 'Asun esikatselu' }) as HTMLCanvasElement;
     const paint = () => {
@@ -285,7 +317,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
       players && h('p', {}, `Nimeä ja numeroa voi muokata. ${legend}`),
       players && cardList(store.roster, kit, true),
       h('div', { class: 'foot' }, back(),
-        players && button('Palauta alkuperäiset nimet', () => { defaultRoster(-1).forEach((d, i) => { store.roster[i].name = d.name; store.roster[i].number = d.number; }); commit(); render(true); }),
+        players && button('Arvo uudet nimet', () => { drawNames().forEach((n, i) => { store.roster[i].name = n; }); commit(); render(true); }),
         players && button(confirm ? 'Vahvista: tilastot nollataan' : 'Nollaa tilastot', () => { if (confirm) { clearStats(store.roster); commit(); } confirm = !confirm; render(true); }, confirm ? 'danger' : '')),
     ];
   }

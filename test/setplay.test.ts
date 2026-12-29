@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, step, startRestart, KEEPER, DT, type Input, type Team, type World } from '../src/sim.ts';
+import { createWorld, step, startRestart, KEEPER, LEVELS, DT, type Input, type Team, type World } from '../src/sim.ts';
 
 const idle: Input = { x: 0, y: 0, sprint: false };
 const run = (w: World, i: Input, n: number) => { for (let k = 0; k < n; k++) step(w, i); };
@@ -134,7 +134,10 @@ test('A: maalivahti syöttää maata pitkin nuolen suuntaan, muuten odottaa', ()
     let z = 0, k = 0; while (w.ball.owner === null && k++ < 120) { step(w, idle); z = Math.max(z, w.ball.z); }
     assert.ok(z < 0.1, 'maata pitkin'); assert.equal(w.players[w.ball.owner!].team, 'home');
   }
-  const w = hold(9); run(w, idle, Math.ceil(KEEPER.wait / DT) + 2); assert.notEqual(w.ball.owner, 5); // lopulta itsestään
+  const w = hold(9); run(w, idle, Math.ceil(KEEPER.wait / DT) - 3); assert.equal(w.ball.owner, 5); run(w, idle, 5); // aika loppui: vastustajan sisäänlyönti kulmasta
+  assert.equal(w.event?.type, 'late'); assert.equal(w.restart?.team, 'away'); assert.equal(w.restart?.kind, 'in'); assert.ok(w.restart!.y > 15 && Math.abs(w.restart!.x) > 8);
+  const slow = hold(9); slow.level = 'easy'; run(slow, idle, Math.ceil((KEEPER.wait * LEVELS.easy.speed) / DT) - 3); assert.equal(slow.ball.owner, 5); run(slow, idle, 5); assert.ok(slow.restart, 'kolme todellista sekuntia myös helpolla');
+  const late = hold(9); run(late, idle, 120); run(late, { ...idle, x: 1, y: -0.7, passLow: true }, 75); assert.equal(late.restart, null); assert.notEqual(late.ball.owner, 5); // nappi pohjassa: syöttö lähtee
 });
 
 test('puolustuspään vapari: yksi pelaaja kiertää maalin edustalla ja käy kulmissa, Q syöttää hänelle', () => {

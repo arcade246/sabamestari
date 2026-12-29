@@ -80,3 +80,23 @@ test('mainokset ovat pois ja lukittu, vaikka vanha tallennus sanoisi muuta', asy
   const { ADS, cleanStore } = await import('../src/store.ts');
   assert.equal(ADS, false); assert.equal(cleanStore({}).ads, false); assert.equal(cleanStore({ ads: true }).ads, false);
 });
+
+test('oma joukkue arvotaan sadan pelaajan listalta', async () => {
+  const { POOL, drawNames } = await import('../src/players.ts');
+  assert.equal(POOL.length, 100); assert.equal(new Set(POOL).size, 100); assert.equal(new Set(POOL.map((n) => n.split(' ').at(-1))).size, 100, 'eri sukunimet tulostauluun');
+  const rivals = new Set(RIVALS.flatMap((_, i) => defaultRoster(i).map((c) => c.name)));
+  for (const n of POOL) { assert.ok(/^\S+ \S+$/.test(n) && n.length <= 22, n); assert.ok(!rivals.has(n), n); }
+  const seen = new Set<string>();
+  for (let k = 0; k < 300; k++) { const r = drawNames(); assert.equal(new Set(r).size, 11); r.forEach((n) => seen.add(n)); }
+  assert.equal(seen.size, 100, 'kaikki voivat tulla'); assert.equal(drawNames(() => 0.999999).length, 11);
+});
+
+test('ensimmäinen käynnistys: uusi pelaaja valitsee joukkueen, vanha tallennus säilyy', async () => {
+  const { STARTERS } = await import('../src/teams.ts');
+  assert.equal(new Set(STARTERS.map((s) => s.kit.pattern)).size, 4); assert.equal(new Set(STARTERS.map((s) => s.kit.jersey)).size, 4);
+  assert.equal(cleanStore({}).setup, false); assert.equal(cleanStore({}).stats, true); assert.equal(cleanStore({ stats: false }).stats, false);
+  assert.equal(cleanStore({ level: 'easy' }).setup, false); assert.equal(cleanStore({ setup: true }).setup, true);
+  assert.equal(cleanStore({ name: 'Omat' }).setup, true); assert.equal(cleanStore({ kit: STARTERS[1].kit }).setup, true);
+  const roster = defaultRoster(-1); roster[0].games = 1; assert.equal(cleanStore({ roster }).setup, true);
+  assert.deepEqual(cleanStore(JSON.parse(JSON.stringify(cleanStore({})))), cleanStore({}));
+});

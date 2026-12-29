@@ -2,7 +2,7 @@
 import { cleanKeys, type Keys } from './keys.ts';
 import type { Level, Rules } from './sim.ts';
 import { cleanSeason, type Kind, type Season } from './season.ts';
-import { cleanRoster, type Card } from './players.ts';
+import { cleanRoster, defaultRoster, type Card } from './players.ts';
 import { SHOWN } from './view.ts';
 import { cleanDrill, type DrillSetup } from './drill.ts';
 import { HOME_KIT, RIVALS, cleanKit, type Kit } from './teams.ts';
@@ -29,7 +29,9 @@ export const VOLUMES = [25, 50, 75, 100];
 export type Store = {
   version: number; // 2 = aloituksen laskurin oletus lyheni 5 sekunnista 2 sekuntiin
   times: Times; volume: number; muted: boolean; slow: number; fast: boolean; shown: number; keys: Keys;
-  floor: number; board: number; ads: boolean; autoLines: boolean; help: boolean;
+  floor: number; board: number; ads: boolean; autoLines: boolean; help: boolean; stats: boolean; // stats = pelaajatilastot näkyvät ottelussa
+  setup: boolean; // ensimmäisen käynnistyksen joukkuevalinnat on tehty
+ 
   level: Level; minutes: number; practice: boolean; rival: number; // rival -1 = arvotaan
   name: string; kit: Kit; roster: Card[]; rivals: Card[][]; // oman joukkueen ja vastustajien pelaajakortit
   drill: DrillSetup; // viimeksi valittu harjoitus
@@ -47,13 +49,20 @@ export function cleanStore(v: unknown): Store {
   if (s.version !== 2 && times.draw === 5) times.draw = 2;
   return {
     version: 2, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, keys: cleanKeys(s.keys),
-    floor: int(s.floor, 0, 0, 4), board: int(s.board, 0, 0, 3), ads: ADS && s.ads === true, autoLines: s.autoLines !== false, help: s.help === true,
+    floor: int(s.floor, 0, 0, 4), board: int(s.board, 0, 0, 3), ads: ADS && s.ads === true, autoLines: s.autoLines !== false, help: s.help === true, stats: s.stats !== false,
+    setup: typeof s.setup === 'boolean' ? s.setup : owned(s),
     level: LEVEL_IDS.includes(s.level!) ? s.level! : 'normal', minutes: int(s.minutes, 2, 1, 3), practice: s.practice === true, rival: int(s.rival, -1, -1, 14),
     name: cleanName(s.name), kit: cleanKit(s.kit ?? HOME_KIT),
     roster: cleanRoster(s.roster, -1), rivals: RIVALS.map((_, i) => cleanRoster(Array.isArray(s.rivals) ? s.rivals[i] : null, i)),
     drill: cleanDrill(s.drill),
     seasons: { cup: cleanSeason(s.seasons?.cup), league: cleanSeason(s.seasons?.league) },
   };
+}
+/** Vanhempi tallennus: oma joukkue on jo tehty, jos sitä on muokattu tai sillä on pelattu. Silloin sitä ei kysytä eikä arvota uudelleen. */
+function owned(s: Partial<Store>): boolean {
+  const base = defaultRoster(-1), roster = cleanRoster(s.roster, -1);
+  return cleanName(s.name) !== 'Oma joukkue' || JSON.stringify(cleanKit(s.kit ?? HOME_KIT)) !== JSON.stringify(HOME_KIT) || !!s.seasons?.cup || !!s.seasons?.league
+    || roster.some((c, i) => c.games > 0 || c.name !== base[i].name || c.number !== base[i].number);
 }
 export const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 20) : '') || 'Oma joukkue';
 

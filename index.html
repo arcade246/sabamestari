@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Säbämestari</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="./komeetta.ico" sizes="any">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#1f2338;user-select:none;-webkit-user-select:none}
   #game{display:block;touch-action:none;image-rendering:pixelated}
@@ -37,6 +37,7 @@
   .over{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:16px;text-align:center;background:#14172bcc;color:#fff;font:700 clamp(28px,7vw,72px)/1 "Courier New",monospace}
   .over button{font-size:16px;padding:10px 14px;min-width:220px}.over small{font-size:16px;line-height:1.3}#verdict{color:#ffe14a}
   #call.count{white-space:pre-line;color:#ffe14a;font-size:clamp(16px,2.8vw,28px)}#call.count::first-line{font-size:clamp(44px,9vw,84px)}
+  #call.big::first-line{font-size:clamp(80px,17vw,170px)}#call.last::first-line{color:#ff5a3c}
   #dim{position:fixed;inset:0;background:#0a0c1c80;pointer-events:none}
   #replay{position:fixed;right:env(safe-area-inset-right,0);top:env(safe-area-inset-top,0);margin:10px;display:grid;justify-items:end;gap:6px;font:700 12px/1.2 "Courier New",monospace;color:#fff;text-shadow:1px 1px 0 #14172b;pointer-events:none}
   #replay span{position:absolute;left:3px;right:3px;bottom:3px;padding:3px 4px;font-size:10px;text-align:center;background:#14172bcc}
@@ -54,6 +55,7 @@
   .panel.start{width:min(400px,100%)}.start .go{background:#2c8a57;border-color:#6fe06a}
   .panel.main{width:min(360px,100%);justify-items:stretch}
   .panel h1{margin:0;text-align:center;font-size:clamp(30px,8vw,44px);line-height:1;color:#ffe14a;text-shadow:3px 3px 0 #d82f38}
+  .panel .ball{display:block;width:96px;height:96px;margin:-4px auto -4px;image-rendering:pixelated}
   .panel h2{margin:0;font-size:22px;line-height:1.1;color:#ffe14a}.panel p{margin:0;color:#c3cae6}.panel .warn{color:#ff9d8c}
   .panel button,.panel select,.panel input[type=text]{font:inherit;color:#fff;background:#232a4a;border:2px solid #5a648a;padding:7px 10px;min-height:34px;box-sizing:border-box}
   .panel button:hover{background:#364075}.panel [aria-pressed=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
@@ -75,11 +77,15 @@
   .roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:8px}.card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 8px;align-items:center;padding:8px;background:#232a4a;border:2px solid #5a648a}
   .card .no,.panel .card input.no{width:46px;height:38px;min-height:38px;padding:0;text-align:center;font:700 20px/38px "Courier New",monospace;color:var(--ink);background:var(--shirt);border:2px solid #fff}.card b{font-size:14px;line-height:1.15}.panel .card input.name{padding:4px 6px;min-height:28px;font-size:13px}.card small{display:block;color:#c3cae6;font-size:11px}
   .card dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);margin:0;text-align:center;border-top:1px solid #4a5480;padding-top:4px}.card dt{font-size:10px;color:#aeb6d8}.card dd{margin:0;font-size:15px}
-  .top:has(#stats:not([hidden]))~.help{display:none}
+  .top:has(#stats:not([hidden]))~.help{left:calc(env(safe-area-inset-left,0px) + 215px)}@media (max-width:1100px){.top:has(#stats:not([hidden]))~.help{display:none}}
   .help{position:fixed;left:env(safe-area-inset-left,0);bottom:0;margin:6px;padding:6px 8px;font:700 12px/1.3 "Courier New",monospace;color:#fff;background:#14172bdd;pointer-events:none}
   #rotate{display:none;position:fixed;inset:0;place-items:center;background:#14172b;color:#fff;font:700 22px "Courier New",monospace}
   @media (pointer:coarse){.help{display:none}}
   @media (orientation:portrait) and (pointer:coarse){#rotate{display:grid}}
+  .looks{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}.looks button{display:grid;justify-items:center;gap:6px;padding:8px}.looks canvas{width:100%;max-width:150px;image-rendering:pixelated;background:#2467b8}
+  .names{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:3px 12px;color:#fff}.names b{display:inline-block;width:2ch;text-align:right;color:#ffe14a}.panel .done{background:#2c8a57;border-color:#6fe06a}.panel .done:hover{background:#38a96b}
+  /* Matala ikkuna: päävalikko mahtuu kokonaan ilman vieritystä */
+  @media (max-height:710px){.panel .ball{width:64px;height:64px}.panel.main .big{min-height:40px;padding-block:6px}}@media (max-height:630px){.panel .ball{width:32px;height:32px}}
 </style>
 </head>
 <body>
