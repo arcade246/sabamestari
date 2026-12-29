@@ -1,0 +1,2237 @@
+// Pelilogiikka. Ei tunne piirtoa eikä näppäimistöä: sama step() käy myöhemmin
+// tekoälylle, toiselle pelaajalle ja nettipelille.
+import { CARRY, DEKE_BLADE, GOAL, PX, PY, RINK, SPRITE, rinkDistance, rinkNormal, type DekeArm } from './config.ts';
+import { newBox, newOpen, type BoxState, type OpenState, type Tactic } from './tactics.ts';
+import { aiCommand, guard, pickCorner } from './ai.ts';
+
+export const DT = 1 / 60;
+export type Buttons = { passLow?: boolean; passHigh?: boolean; shoot?: boolean };
+export type Input = { x: number; y: number; sprint: boolean; deke?: boolean; change?: boolean } & Buttons;
+/** spin = spin-o-rama kämmenen puolelle, tip = kärkiveivi vastakkaiseen suuntaan, through = aloituksesta läpi. */
+export type Deke = 'spin' | 'tip' | 'through';
+/** Pelaajan omat ominaisuudet: vaihtuvat, kun kentällinen vaihtuu. */
+/** Pelaajan tilastot yhdessä ottelussa. shots = laukaukset kohti maalia. */
+export type Stat = { goals: number; assists: number; shots: number; penalties: number };
+export const emptyStat = (): Stat => ({ goals: 0, assists: 0, shots: 0, penalties: 0 });
+export type Identity = { number: number; hand: 1 | -1; energy: number; hurt: boolean; place: number };  // place = oma pelipaikka (ROLES), // hurt = loukkaantunut, poissa erän loppuun
+export type Button = keyof Buttons;
+export type Move = 'passLow' | 'passHigh' | Shot;
+export type Shot = 'wrist' | 'slap';
+export type Team = 'home' | 'away';
+export type Role = 'LW' | 'C' | 'RW' | 'LD' | 'RD' | 'G';
+export const ROLES: Role[] = ['LW', 'C', 'RW', 'LD', 'RD', 'G'];
+export type Player = Identity & { // hand 1 = laukoo oikealta (oikea käsi alhaalla)
+  team: Team; role: Role;
+  homeX: number; homeY: number;
+  x: number; y: number; vx: number; vy: number;
+  facing: number; stride: number; sprinting: boolean;
+  charge: { move: Shot; t: number } | null;            // vetonappi pohjassa
+  swing: { move: Move | 'poke'; t: number; dir: number } | null; // saattoliike
+  deke: { type: Deke; t: number; dir: number; side: 1 | -1; speed: number } | null;
+  dekeWait: number; changing: boolean; next: number | null; out: boolean; // next = tilalle tulevan numero,   // out = jäähyllä, ei kentällä
+  pokeWait: number; stun: number;                      // riisto ja horjahdus
+  cut: number;                                        // syötönkatkon aikaikkunaa jäljellä
+  tackle: { type: Tackle; t: number; dir: number; target: number | null } | null;
+  block: { t: number; hold: boolean } | null;         // polviasento laukauksen tiellä
+  tackleWait: number; down: number;                   // kaatuneena jäljellä oleva aika
+  fell: number;                                       // kaatumistapa 0-14, vain piirtämistä varten
+  ai: { think: number; held: number; charge: number; aim: number; stop: number }; // stop = pysähtyy lämäriä varten
+  noTouch: number;                                     // hetki, jolloin ei saa palloa takaisin
+  react: number; hold: number;                         // maalivahti
+  save: { side: 1 | -1; high: boolean; t: number } | null;
+};
+export type Ball = {
+  x: number; y: number; z: number; vx: number; vy: number; vz: number;
+  curve: number; lob: boolean; rim: number; bank: number; crisp: number; far: boolean; shot: { team: Team; number: number; counted: boolean; ease: number } | null; direct: boolean; fast: number; fire: boolean; zone: number; last: Team; kind: 'loose' | 'pass' | 'shot'; owner: number | null; // crisp = pelaajan terävä syöttö eteenpäin 0-1
+};
+export type EventType = 'goal' | 'save' | 'post' | 'block' | 'bump' | 'steal' | 'cut' | 'tackle' | 'out' | 'late' | 'nogoal' | 'draw' | 'early' | 'through' | 'foul' | 'penalty' | 'injury';
+/** Jäähy: pelaajan paikka jää tyhjäksi, left = jäljellä olevat todelliset sekunnit peliaikaa. */
+export type Penalty = { team: Team; slot: number; left: number };
+/** Sisäänlyönti (in) tai vapaalyönti (free, josta saa myös laukoa). setup = pelaajat asettuvat, ready = lyöjällä on 3 s aikaa. */
+export type Restart = {
+  kind: 'in' | 'free'; injured: number | null;
+  spots: Record<number, { x: number; y: number }>; wall: number[]; // vapaalyönti: paikat ja muurin pelaajat
+  near: boolean; block: number[]; shooters: number[]; // lähivapari, puolustajat ja timantin laukojat
+  rover: number | null; roam: { x: number; y: number; a: number; corner: number }; // puolustuspään vapari: hyökkäyspäässä kiertävä pelaaja
+  team: Team; x: number; y: number; taker: number; stage: 'setup' | 'ready'; t: number;
+  fly: { x: number; y: number; z: number; vx: number; vy: number; vz: number } | null; // yli lentänyt pallo
+};
+/** Keskialoitus: wait = laskuri käy, live = pilli soi ja nopeampi painallus voittaa. */
+export type FaceOff = {
+  stage: 'setup' | 'wait' | 'live'; t: number; whistle: number; swapped?: Team[]; // setup = juostaan paikoilleen, sitten t lasketaan pilliin asti
+  aim: { x: number; y: number }; foeAim: { x: number; y: number }; // koti- ja vieraspelaajan valitsema suunta
+  ai: Record<Team, { at: number; x: number; y: number }>; // tekoälyn painallus suhteessa pilliin
+};
+/** Ottelun ajat todellisina sekunteina: erän pituus (min), aloituksen laskuri, jäähy ja erän tehokas loppuaika. */
+export type Rules = { minutes: number; draw: number; penalty: number; final: number };
+export const defaultRules = (minutes: number): Rules => (minutes <= 1 ? { minutes, draw: 2, penalty: 20, final: 15 } : { minutes, draw: 2, penalty: 30, final: 25 });
+/** Yhden ihmisen ohjaus: valittu pelaaja, edelliset näppäimet ja kesken olevat painallukset. */
+export type Pad = {
+  controlled: number; prev: Partial<Input>;
+  autoLines: boolean; // oman joukkueen kentälliset vaihtuvat itsestään
+  hold: { move: 'passLow' | 'passHigh'; t: number; aim: { x: number; y: number } } | null; // A tai Q pohjassa pallollisena
+  spin: number | null;                                       // S pohjassa pallollisena (s)
+  stealTap: { at: number; until: number } | null;            // riistonaputus: harhautus lukossa
+  tackleTap: { at: number; got: number | null; until: number } | null; // viimeisin W-taklaus, got = pallo saatiin
+  kneel: number | null;                                      // S pohjassa pallottomana (s)
+  guard: { t: number; done: boolean } | null;                // A pohjassa pallottomana
+  glide: { from: { x: number; y: number } | null; t: number } | null;         // juuri vaihdettu pelaaja jatkaa juoksuaan
+  switched: number;                                          // edellisen vaihdon aika
+  ready: { slot: number; at: number; from: { vx: number; vy: number; z: number }; hold: { x: number; y: number } } | null; // vaparin syöttö tuli juuri: W laukoo suoraan
+  volley: { move: Button; t: number; aim: { x: number; y: number } } | null; // odottava suora laukaus tai syöttö
+};
+/** Maailma on samalla kotijoukkueen ohjaus. guest = vierasjoukkuetta ohjaava toinen ihminen, null = tekoäly. */
+export type World = Pad & {
+  shotSpeed: number; // vetojen nopeutus: 1 = alkuperäiset, QUICK.speed = nopeat
+  guest: Pad | null;
+  rules: Rules;
+  penalties: Penalty[]; ref: { x: number; y: number; vx: number; vy: number; facing: number; stride: number; side: 1 | -1 };
+  draw: FaceOff | null;
+  period: number; clock: number;      // erä ja jäljellä olevat pelisekunnit
+  breakTime: number; over: boolean;   // erätaukoa kulunut (s, 0 = peli käynnissä) ja ottelun loppu
+  restart: Restart | null;
+  ai: boolean;        // false = harjoitus, vastustajat seisovat
+  level: Level; rival: number;        // vaikeustaso ja vastustajan vahvuus 0-1
+  knockout: boolean;                  // pudotuspelissä jatketaan voittomaaliin
+  bumpAt: number;                     // milloin pallo voi taas irrota törmäyksessä
+  defence: Record<Team, Tactic>; box: Record<Team, BoxState>;   // puolustus pallottomana: karvaaja ja neliö (tactics.ts)
+  tactic: Record<Team, Tactic>; open: Record<Team, OpenState>; // pelin avaaminen omalta puoliskolta (tactics.ts)
+  pair: Record<Team, boolean>; // puolustaja vaihdettiin juuri hyökkäysalueella: toinenkin saa vaihtaa
+  autopilot: boolean; // tekoäly ohjaa myös kotijoukkuetta
+  shots: { home: number; away: number }; // kaikki laukaisuyritykset
+  onGoal: Record<Team, number>; stats: Record<Team, Record<number, Stat>>; // laukaukset kohti maalia, tilastot pelinumeron mukaan
+  chain: Record<Team, number[]>; goal: { team: Team; by: number; assist: number | null } | null; // palloa peräkkäin pelanneet, viimeisin maali
+  players: Player[]; bench: Record<Team, Identity[]>; ball: Ball; time: number;
+  score: { home: number; away: number };
+  event: { type: EventType; team: Team; time: number; who?: number } | null;
+  touched: Record<Team, number | null>; scorer: number | null; // viimeksi palloa pelannut ja maalintekijä
+  holdDraw: boolean;                  // aloitus odottaa, että hidastus on katsottu
+  goalTimer: number; seed: number;
+  passTarget: number | null;               // syötön vastaanottaja
+  passPoint: { x: number; y: number } | null; // tyhjään tilaan menevän syötön kohde
+  passInput: { x: number; y: number };     // ohjaus syöttöhetkellä
+  setPlay: { team: Team; target: number; rusher: number | null; t: number; react: number; cutter: number | null } | null; // vapaalyönnin syöttö juuri lähtenyt
+};
+
+export const TUNE = {
+  run: 6.6, sprint: 9, accel: 27, brake: 17, turn: 12,
+  radius: 0.45, ballRadius: 0.13, pickup: 0.95, reach: 0.85, lose: 2.8, stick: 26,
+  ballFriction: 0.9, gravity: 14, floorBounce: 0.6, boards: 0.7, catchSpeed: 27,
+};
+
+/** Laukaukset: time = mittari täynnä (s), limit = veto lähtee itsestään, min/max = pallon vauhti (m/s), tired = väsymyksen vaikutus. */
+export const MOVES: Record<Shot, { time: number; min: number; max: number; slow: number; error: number; tired: number; limit: number }> = {
+  wrist: { time: 0.7, min: 15, max: 23, slow: 0.9, error: 0.42, tired: 0.8, limit: 1.1 },
+  slap: { time: 0.8, min: 27, max: 33, slow: 1, error: 0.5, tired: 1.6, limit: 1.2 },
+};
+/** Vetojen hajonta: mittarin kohta ja kerroin, täysi mittari ja sen loppu, lämärin raja (m/s ja syötön suunta), matala veto. */
+export const SHOT = {
+  meter: [[0, 1.1], [0.25, 0.5], [0.5, 0.75], [0.75, 0.35], [1, 1.1]] as [number, number][], full: 1.1, over: 2.6,
+  still: 1, side: 0.77, low: 0.4,
+};
+/** Syötöt: vauhti omalle ja tyhjään tilaan, hakeutumisen kulma (rad) nuolella ja ilman. */
+export const PASS = {
+  tap: 0.2, full: 0.6, hardMin: 22, hardMax: 26,     // painallus (s): lyhyen raja ja aika täyteen voimaan, kova vauhti
+  near: 2.5, nearEnd: 2.2, bankCone: 0.3,                          // laitaa pitkin tältä etäisyydeltä, kimmokkeen tarkennus (rad)
+  low: 19, quick: 22.5, touchCone: 0.75, space: 16,    // napautus: tietokone, pelaaja, yhden kosketuksen tähtäyksen väljyys
+  cone: 0.42, wideCone: 0.9,
+  lobMin: 22, lobMax: 32, chip: 8, chipSpread: 0.5,  // ilmasyöttö (m): pitkän pituus, lyhyt tyhjään, sen hajonta
+  lobSpread: 3.2,                                    // pitkän pallon vaihtelu (m)
+  rimSpread: 3.5, rimEnd: 3.5, rimFriction: 0.5,     // laitasyöttö: vaihtelu, loppuvauhti, hidastuvuus
+};
+
+/** Pelaajan vaihto: automaattisen vaihdon etäisyys (m), hyöty ja väli (s), väärällä puolella olevan sakko (m), juoksun jatkuminen (s). */
+export const SWITCH = { far: 3.5, gain: 1.5, wait: 0.5, manual: 1.2, guardFar: 6, wrongSide: 3, glide: 0.6 };
+
+/** Vedon blokkaus polviasennossa: lyhin ja pisin kesto (s), nousu, ulottuvuus ja korkeus (m), onnistuminen. */
+/** Nopeat vedot: pallo kulkee täsmälleen saman radan kuin ennen, mutta speed-kertaisella vauhdilla. Kovimmat (fire, m/s ilman nopeutusta) saavat joskus liekkivanan. */
+export const QUICK = { speed: 1.4, fire: 29, chance: 0.6 };
+export const BLOCK = { min: 0.5, max: 1.6, rise: 0.25, hold: 0.2, width: 0.8, height: 1.05, chance: 0.88 };
+
+/** Energia 0-1, muutokset sekunnissa. Vauhti alkaa hidastua, kun energiaa on alle fresh. */
+export const ENERGY = { sprint: 0.08, run: 0.011, rest: 0.015, bench: 0.035, deke: 0.04, fresh: 0.7 };
+
+/** Harhautukset: kesto (s) ja sivuttaissiirtymä (m). */
+export const DEKE: Record<Deke, { time: number; shift: number }> = {
+  spin: { time: 0.52, shift: 1.5 }, tip: { time: 0.62, shift: 1.8 }, through: { time: 0.42, shift: 1.1 },
+};
+/** Automaattinen vaihto: kentällisen keskienergia, sama omassa hyökkäyksessä, yksi uupunut, penkin etu ja pallon paikka (m). */
+/** Vaihdot: tired = väsynyt vaihtoon, rest = samalla voi vaihtaa tätä väsyneemmät, gain = tulijan pitää olla näin paljon pirteämpi, zone = hyökkäysalue (m keskiviivasta). */
+export const AUTO = { tired: 0.65, rest: 0.85, gain: 0.12, zone: 2 };
+/** Väärä pelipaikka: laukauksen tarkkuus ja voima, riisto, taklaus ja vauhti heikkenevät (hyökkääjä pakkina tai päinvastoin täysin, väärä laita puoliksi). */
+export const MISFIT = { side: 0.5, aim: 0.35, power: 0.12, read: 0.9, slip: 0.6, steal: 0.25, tackle: 0.2, speed: 0.06 };
+export const BENCH_DOOR = { x: -9.4, y: 5.4 };
+
+/** Riisto ja syötönkatko: ulottuvuudet (m), onnistuminen ja hudin horjahdus (s). */
+export const POKE = {
+  reach: 1.9, wait: 0.75, behind: 0.42, stun: 0.4, beaten: 0.6, fall: 0.01,
+  cutReach: 1.6, cutTime: 0.35, cut: 0.7, cutClean: 0.6,
+};
+
+export type Level = 'easy' | 'normal' | 'hard';
+/**
+ * Vaikeustasot. speed = pelin nopeus; vastustajan pace = juoksuvauhti, think = päätösten hitaus, act = riistot, katkot, taklaukset ja blokit,
+ * poke = riiston onnistuminen, aim = vetojen hajonta; keeper = vastustajan maalivahdin virheet.
+ * Pelaajan steal/cut = riisto ja katko, reach = ulottuvuus (m), win = taklausten etu, foul = rikkeiden kerroin,
+ * bump = pallon irtoaminen törmäyksessä, mate = omien tekoälypelaajien aktiivisuus, energy = energian kulutus,
+ * draw = vastustajan nopein reaktio aloituksessa (s).
+ */
+export const LEVELS: Record<Level, {
+  name: string; speed: number; pace: number; think: number; act: number; poke: number; aim: number; keeper: number;
+  steal: number; cut: number; reach: number; win: number; foul: number; bump: number; mate: number; energy: number; draw: number;
+}> = {
+  easy: { name: 'Helppo', speed: 0.78, pace: 0.85, think: 2, act: 0.4, poke: 0.32, aim: 1.6, keeper: 0.09, steal: 0.97, cut: 0.96, reach: 2.4, win: 1.3, foul: 0.2, bump: 0.8, mate: 1.7, energy: 0.65, draw: 0.32 },
+  normal: { name: 'Normaali', speed: 0.88, pace: 0.92, think: 1.4, act: 0.7, poke: 0.42, aim: 1.25, keeper: 0.045, steal: 0.93, cut: 0.92, reach: 2.2, win: 1.18, foul: 0.35, bump: 0.6, mate: 1.35, energy: 0.8, draw: 0.24 },
+  hard: { name: 'Vaikea', speed: 1, pace: 1, think: 1, act: 1, poke: 0.5, aim: 1, keeper: 0, steal: 0.88, cut: 0.88, reach: 2.05, win: 1.08, foul: 0.55, bump: 0.42, mate: 1, energy: 1, draw: 0.17 },
+};
+/** Tekoälyotteluissa pelataan aina vaikean tason säännöillä. */
+export const levelOf = (w: World) => (w.guest && !w.autopilot ? DUEL_LEVELS[w.level] : LEVELS[w.autopilot ? 'hard' : w.level]);
+/** Kaksinpelissä taso muuttaa vain pelin nopeutta, muuten molemmilla on samat säännöt. */
+const DUEL_LEVELS = Object.fromEntries((Object.keys(LEVELS) as Level[]).map((l) => [l, { ...LEVELS.hard, speed: LEVELS[l].speed }])) as typeof LEVELS;
+/** Todellinen aika askelta kohti: helpommilla tasoilla peli kulkee hidastettuna. */
+const realDT = (w: World) => DT / levelOf(w).speed;
+const other = (t: Team): Team => (t === 'home' ? 'away' : 'home');
+/** Joukkueen ohjauksen tila. Kotijoukkueella se on aina, vieraalla vain kaksinpelissä. */
+const seat = (w: World, team: Team): Pad | null => (team === 'home' ? w : w.guest);
+/** Joukkuetta ohjaava ihminen, null = tekoäly. */
+export const padOf = (w: World, team: Team): Pad | null => (w.autopilot ? null : seat(w, team));
+const isHuman = (w: World, p: Player) => { const c = padOf(w, p.team); return c !== null && w.players[c.controlled] === p; };
+type Inputs = Record<Team, Input>;
+const IDLE: Input = { x: 0, y: 0, sprint: false };
+/** Ihmisten ohjaamat joukkueet. Kaksinpelissä vuorottelevat, jotta samanaikaisessa painalluksessa kumpikaan ei ole aina ensin. */
+function humans(w: World): Team[] {
+  if (w.autopilot) return [];
+  if (!w.guest) return ['home'];
+  return Math.round(w.time / DT) % 2 ? ['home', 'away'] : ['away', 'home'];
+}
+const newPad = (controlled: number, autoLines: boolean): Pad => ({ controlled, autoLines, prev: {}, hold: null, spin: null, stealTap: null, tackleTap: null, kneel: null, guard: null, glide: null, switched: 0, ready: null, volley: null });
+/** Törmäys pallolliseen: etäisyys (m), kohtaamisnopeus (m/s), väli (s) ja oman tekoälypelaajan osuus. */
+export const BUMP = { near: 1, speed: 2, wait: 0.9, mate: 0.45 };
+
+/** Kello: 20 peliminuuttia kuluu valitussa erän pituudessa. pause = tauko tekoälyotteluissa. */
+export const MATCH = { periods: 3, length: 1200, pause: 6, penaltyClock: 120, // jäähyn aikana pelikello käy enintään 2 min jäähyä kohti
+  rest: 0.5 };
+/** Kellon nopeus pelisekunteina todellista sekuntia kohti. Lopussa kello on tehokasta aikaa ja jäähy hidastaa sitä. */
+export function clockRate(w: World): number {
+  const { minutes, final, penalty } = w.rules, base = (MATCH.length - final) / Math.max(1, minutes * 60 - final);
+  return w.clock <= final ? 1 : w.penalties.length ? Math.min(base, MATCH.penaltyClock / penalty) : base;
+}
+/** Aloitus (s): enin aika juosta paikoilleen, liian aikaisen painalluksen raja, tekoälyn reaktion hajonta ja eteenpäin vedon aikaikkuna. */
+export const DRAW = { run: 7, early: 1, aiSpread: 0.2, aiEarly: 0.06, aiForward: 0.04, forward: 0.27, stun: 0.9 };
+
+/** Laidan ylitys: laidan korkeus (m) ja todennäköisyydet. miss = väsyneen huono syöttö tai haltuunotto. */
+export const OVER = { height: 0.6, sure: 0.95, rim: 0.5, lob: 0.05, tiredLob: 0.1, tiredPass: 0.08, touch: 0.01, tiredTouch: 0.09, poke: 0.14 };
+/** Sisäänlyönti: etäisyys laidasta kulmapisteen mukaan, aika lyödä ja vastustajien etäisyys. */
+export const HITIN = { spotX: 8.5, settle: 1.3, max: 7, time: 3, clear: 4.2 };
+
+/** Rikkeet: todennäköisyys tilanteen mukaan ja kuinka usein rike tuo jäähyn. */
+export const FOUL = {
+  hard: { beside: 0.28, front: 0.4, behind: 0.75, penalty: 0.4 },
+  shoulder: { beside: 0.04, front: 0.12, behind: 0.35, penalty: 0.12 },
+  poke: { front: 0.015, behind: 0.1, trip: 0.8, penalty: 0.1 },
+  shove: 0.55, offBall: 0.25, boards: 0.3, tired: 0.6, chance: 0.2, // pallottomaan, laidan lähellä, väsyneenä, maalipaikan esto
+};
+/** Pelaajan joukkueen jäähyt ovat harvinaisempia (mine), ja osa ohjattavan rikkeistä onkin puhtaita riistoja (clean). */
+export const PENALTY = { mine: 0.4, clean: 0.35, most: 2, run: 7, x: 11.2, y: 3.7, gap: 1.3 };
+/** Loukkaantumisen todennäköisyys kaatumisesta. */
+export const INJURY = { hard: 0.03, shoulder: 0.012, lie: 1.8 };
+
+export type Tackle = 'shoulder' | 'hard';
+/** Taklaukset: win/wrongWin = pallo irtoaa rinnalta / muualta, fall = kaatuminen, self = taklaaja kaatuu epäonnistuessaan. */
+export const TACKLE: Record<Tackle, {
+  time: number; speed: number; range: number; win: number; wrongWin: number; fall: number; wrongFall: number;
+  self: number; miss: number; energy: number; wait: number; push: number;
+}> = {
+  shoulder: { time: 0.26, speed: 8.5, range: 2.6, win: 0.55, wrongWin: 0.3, fall: 0.12, wrongFall: 0.15, self: 0.02, miss: 0.45, energy: 0.03, wait: 0.9, push: 3 },
+  hard: { time: 0.36, speed: 10.5, range: 3.4, win: 0.78, wrongWin: 0.72, fall: 0.42, wrongFall: 0.42, self: 0.25, miss: 0.95, energy: 0.07, wait: 1.6, push: 5.5 },
+};
+/** Spurttitaklaus: etäisyys (m), vähimmäisvauhti, suunnan tarkkuus ja selän raja (rad); pelaajan etu, pallo suoraan omaan lapaan ja pomppu ilmaan. */
+export const SHOULDER = { near: 2.1, speed: 4.5, cone: 0.6, back: 2.4, boost: 1.35, clean: 0.45, aiClean: 0.1, pop: 0.35 };
+/** Harhautuksen lukko riistopainalluksen jälkeen (s): ensin, jokaisesta naputuksesta ja enintään. */
+export const STEAL_LOCK = { first: 0.6, tap: 0.35, max: 1.2 };
+/** Taklausta (W) naputtaneen painallukset eivät omalla puoliskolla laukaise juuri voitettua palloa. chase = näin kauan taklaus muistetaan. */
+export const TACKLE_LOCK = { chase: 1.5, first: 0.45, tap: 0.35, max: 1.2 };
+/** Vapaalyönti: lähivaparin raja (m maalista), noppavitosen etureuna ja lyhyt syöttö (m), kauimmainen suoran vedon paikka, muurin väli, kuvion kesto, puolustajien reaktio (s) ja suoran vedon todennäköisyys. */
+/** Suora veto vaparin syötöstä (A ja W peräkkäin): window = W ehtii vielä näin kauan pallon tulosta (s), still = seisoo paikallaan vetovalmiina,
+ * spread ja power = tarkkuus ja voima, near = lyhyt syöttö (m), jonka jälkeen puolustus reagoi vasta ajassa react (s). cut = näin usein joku lukee pitkän maasyötön ja lähtee katkomaan sitä, jos on enintään reach metrin päässä linjasta. */
+export const ONETIMER = { window: 0.6, still: 0.25, spread: 0.6, power: 0.8, near: 7, react: 0.6, cut: 1, reach: 3.5 };
+export const SETPLAY = { near: 10.5, front: 5.4, short: 4.8, drop: 2.6, edge: 9.2, range: 17.5, gap: 0.5, wait: 4.5, quick: 3, time: 2, react: 0.35, oneTimer: 0.85, shoot: 0.12, long: 0.3, wild: 0.9 };
+/** Kaatuneena ollaan 1-2 s, josta viimeinen hetki on ylösnousua. */
+export const FALL = { min: 1, max: 2, rise: 0.4 };
+
+export const KEEPER = {
+  out: 0.8, walk: 3, reaction: 0.12, slow: 0.15, slip: 0.08, legs: 0.25, anticipate: 0.42, lunge: 3.1, body: 0.35, post: 0.55, arm: 0.7, top: 1.2, holdTime: 0.9,
+  wait: 3, ready: 0.25,                              // pelaajan maalivahti odottaa syöttöä enintään näin kauan (s)
+  grabSlow: 0.2, grabFast: 0.06,                     // pallo jää kiinni, muuten rebound
+  farSlip: 0.12, nearSlip: 0.05, nearLegs: 0.1, nearBody: 0.12, nearArm: 0.12, // kolmannelta neljännekseltä läpi useammin, läheltä harvemmin
+};
+
+const LINEUP: [Role, number, number, number][] = [
+  // rooli, x, y (kotijoukkue hyökkää ylöspäin), numero
+  ['LW', -5.6, 2.2, 9], ['C', 0, 3, 10], ['RW', 5.6, 2.2, 17],
+  ['LD', -3.8, 8.5, 4], ['RD', 3.8, 8.5, 6], ['G', 0, GOAL.line - KEEPER.out, 1],
+];
+
+const BENCH_NUMBERS = [22, 8, 13, 5, 3];
+
+export function createWorld(ai = true): World {
+  const players: Player[] = [];
+  for (const team of ['home', 'away'] as Team[]) {
+    const s = team === 'home' ? 1 : -1;
+    for (const [role, x, y, number] of LINEUP) {
+      players.push({
+        team, role, number: team === 'home' ? number : number + 10,
+        hand: role === 'LW' || role === 'LD' ? 1 : -1,
+        homeX: x * s, homeY: y * s, x: x * s, y: y * s, vx: 0, vy: 0,
+        facing: (-s * Math.PI) / 2, stride: 0, sprinting: false,
+        energy: 1, hurt: false, place: ROLES.indexOf(role), out: false, deke: null, dekeWait: 0, changing: false, next: null,
+        cut: 0, tackle: null, block: null, tackleWait: 0, down: 0, fell: 0,
+        pokeWait: 0, stun: ai && team === 'away' ? 0.3 : 0, ai: { think: team === 'away' ? 0.4 : 0, held: 0, charge: 0, aim: 0, stop: 0 },
+        charge: null, swing: null, noTouch: 0, react: 0, hold: 0, save: null,
+      });
+    }
+  }
+  const bench = (team: Team): Identity[] => BENCH_NUMBERS.map((n, i) => ({
+    number: team === 'home' ? n : n + 10, hand: i === 0 || i === 3 ? 1 : -1, energy: 1, hurt: false, place: i,
+  }));
+  const w: World = {
+    guest: null, penalties: [], ref: { x: 2.6, y: 0, vx: 0, vy: 0, facing: Math.PI, stride: 0, side: 1 },
+    draw: null, period: 1, clock: MATCH.length, breakTime: 0, over: false, rules: defaultRules(4),
+    restart: null, ai, level: 'hard', rival: 0.5, knockout: false, bumpAt: 0, defence: { home: 1, away: 1 }, box: { home: newBox(), away: newBox() }, tactic: { home: 1, away: 1 }, open: { home: newOpen(), away: newOpen() }, pair: { home: false, away: false }, autoLines: true, shotSpeed: 1, autopilot: false, shots: { home: 0, away: 0 }, onGoal: { home: 0, away: 0 }, stats: { home: {}, away: {} }, chain: { home: [], away: [] }, goal: null,
+    bench: { home: bench('home'), away: bench('away') },
+    players, controlled: 1, time: 0, score: { home: 0, away: 0 }, event: null,
+    ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, curve: 0, lob: false, rim: 0, bank: 0, crisp: 0, far: false, shot: null, direct: false, fast: 1, fire: false, zone: 0, last: 'home', kind: 'loose', owner: null },
+    touched: { home: null, away: null }, scorer: null, holdDraw: false, goalTimer: 0, passTarget: null, passPoint: null, passInput: { x: 0, y: 0 }, ready: null, volley: null, hold: null, spin: null, setPlay: null, stealTap: null, tackleTap: null, kneel: null, guard: null, glide: null, switched: 0, prev: {}, seed: 1,
+  };
+  if (ai) startDraw(w);
+  return w;
+}
+
+/** Uusi ottelu alusta. ai = false on harjoitus ilman kelloa. */
+export function newGame(w: World, ai: boolean, options: { level?: Level; rules?: Rules; knockout?: boolean; rival?: number; numbers?: Record<Team, number[]>; guest?: { autoLines: boolean } | null } = {}) {
+  const { seed, time, autoLines, shotSpeed, autopilot, tactic, defence } = w, level = options.level ?? w.level;
+  Object.assign(w, createWorld(false), { ai, seed, time, autoLines, shotSpeed, autopilot, tactic, defence, level, rules: options.rules ?? w.rules, knockout: options.knockout ?? false, rival: options.rival ?? 0.5, guest: options.guest ? newPad(7, options.guest.autoLines) : null });
+  if (options.numbers) for (const [t, team] of (['home', 'away'] as Team[]).entries()) {
+    // Pelaajakorttien järjestys: ykköskenttä, maalivahti, kakkoskenttä
+    const n = options.numbers[team];
+    for (let i = 0; i < 6; i++) w.players[t * 6 + i].number = n[i];
+    w.bench[team].forEach((q, i) => { q.number = n[6 + i]; });
+  }
+  if (ai) startDraw(w);
+}
+
+/** Aloitus keskeltä, tilanne säilyy. */
+export function faceoff(w: World, whole = false) {
+  const fresh = createWorld(false);
+  // Kesken jäänyt vaihto viedään loppuun katkolla. Erätauolla voi vaihtua koko kentällinen.
+  const numbers = w.players.map((p) => p.number);
+  for (const team of ['home', 'away'] as Team[]) {
+    finishChanges(w, team);
+    if (whole && (padOf(w, team)?.autoLines ?? true)) { callChange(w, team, SKATERS, AUTO.rest, AUTO.gain); finishChanges(w, team); }
+  }
+  w.players = fresh.players.map((p, i) => {
+    // Kaikki juoksevat paikoilleen sieltä missä ovat, vaihdosta tulevat laidan luota
+    const q = w.players[i], { x, y, vx, vy, facing, stride } = q, side = p.team === 'home' ? 1 : -1;
+    const at = q.number !== numbers[i] ? { x: BENCH_DOOR.x, y: side * BENCH_DOOR.y + ((i % 6) - 2) * 0.75 } : { x, y, vx, vy, facing, stride };
+    return { ...p, ...at, ...identity(q), out: q.out };
+  });
+  w.ball = fresh.ball; w.controlled = fresh.controlled;
+  w.restart = null; w.goalTimer = 0; w.passTarget = null; w.passPoint = null; w.volley = null; w.hold = null;
+  if (w.guest) { w.guest.volley = null; w.guest.hold = null; }
+  w.scorer = null;
+  if (w.ai) startDraw(w, true);
+  else for (const p of w.players) Object.assign(p, { x: p.homeX, y: p.homeY, vx: 0, vy: 0 }); // harjoituksessa ei aloitusta
+}
+
+/** Maalin jälkeen suoraan aloitukseen: kaikki paikoilleen ja laskuri käyntiin. */
+export function skipToDraw(w: World) {
+  if (w.goalTimer > 0) {
+    if (w.period > MATCH.periods) { w.goalTimer = 0; w.over = true; return; }
+    faceoff(w);
+  }
+  if (w.draw?.stage === 'setup') { toDrawSpots(w); w.draw.stage = 'wait'; w.draw.t = 0; }
+}
+
+/** Maalintekijä juoksee kulmaan tuulettamaan ja muut hänen luokseen. Vastustaja palaa jo aloituspaikoilleen. */
+function celebrate(w: World, p: Player, i: number) {
+  const team = w.event?.type === 'goal' ? w.event.team : p.team, star = w.scorer === null ? null : w.players[w.scorer];
+  if (p.role === 'G') return;
+  if (p.team !== team || !star) { if (w.ai || p.team === 'home') walkTo(p, drawSpot(w, i), TUNE.run * 0.7); return; }
+  const side = Math.sign(star.x) || 1, spot = { x: side * 6.2, y: goalDir(team) * 11 };
+  if (p === star) { if (walkTo(p, spot, TUNE.run * 1.1)) turnTo(p, Math.PI / 2, 6); return; }
+  const a = (i % 6) * 1.25 + 0.6;
+  if (walkTo(p, { x: spot.x + Math.cos(a) * 1.4, y: spot.y + Math.sin(a) * 1.4 }, TUNE.run * 1.15)) turnTo(p, Math.atan2(star.y - p.y, star.x - p.x), 8);
+}
+
+// ---------- Keskialoitus ----------
+/** Aloittaja: sentteri, tai jäähyn aikana seuraava kentällä oleva. */
+const center = (w: World, team: Team) => [1, 0, 2, 3, 4].map((k) => k + (team === 'home' ? 0 : 6)).find((i) => !w.players[i].out)!;
+
+/** Aloituspaikka: sentterit vastakkain lavat pallon molemmin puolin, muut omilla paikoillaan. */
+function drawSpot(w: World, i: number): { x: number; y: number } {
+  const p = w.players[i], s = p.team === 'home' ? 1 : -1;
+  return i === center(w, p.team) ? { x: -s * CARRY.side * p.hand * (SPRITE.scale / PX), y: s * 1.25 } : { x: p.homeX, y: p.homeY };
+}
+function toDrawSpots(w: World) {
+  w.players.forEach((p, i) => {
+    if (!p.out) Object.assign(p, drawSpot(w, i), { vx: 0, vy: 0, stun: 0, down: 0, sprinting: false, facing: goalDir(p.team) * (Math.PI / 2) });
+  });
+}
+
+/** run = pelaajat juoksevat ensin paikoilleen, laskuri alkaa vasta sitten. */
+function startDraw(w: World, run = false) {
+  if (w.guest) for (const p of w.players) { p.stun = 0; p.ai.think = 0; } // kaksinpelissä kumpikaan ei lähde aloitukseen hitaammin
+  w.chain = { home: [], away: [] }; w.ball.shot = null;
+  const press = (team: Team) => {
+    const p = w.players[center(w, team)], f = goalDir(team), r = random(w), from = team === 'away' ? levelOf(w).draw : LEVELS.hard.draw;
+    let at = from + random(w) * DRAW.aiSpread + 0.08 * tiredness(p);
+    if (random(w) < DRAW.aiEarly) at = -0.1 - random(w) * 0.4;
+    if (at > 0 && at < DRAW.forward && random(w) < DRAW.aiForward * 3) return { at, x: 0, y: f };
+    return r < 0.6 ? { at, x: r < 0.3 ? -0.5 : 0.5, y: -f } : { at, x: r < 0.8 ? -1 : 1, y: 0 };
+  };
+  w.draw = { stage: run ? 'setup' : 'wait', t: 0, whistle: w.rules.draw, aim: { x: 0, y: 1 }, foeAim: { x: 0, y: -1 }, ai: { home: press('home'), away: press('away') } };
+  w.controlled = center(w, 'home');
+  if (w.guest) w.guest.controlled = center(w, 'away');
+  if (!run) toDrawSpots(w);
+}
+
+/** Aloituksen kohde suunnan mukaan: oma pelaaja, tai null kun pallo vedetään itselle eteenpäin. */
+export function drawTarget(w: World, team: Team = 'home', aim = team === 'home' ? w.draw!.aim : w.draw!.foeAim): number | null {
+  if (aim.y * goalDir(team) > 0.5 && Math.abs(aim.x) < 0.3) return null;
+  const from = center(w, team), dir = Math.atan2(aim.y, aim.x);
+  let best = 9, pick: number | null = null;
+  w.players.forEach((p, i) => {
+    if (p.team !== team || p.role === 'G' || p.out || i === from) return;
+    const d = Math.abs(angleDiff(Math.atan2(p.homeY, p.homeX), dir));
+    if (d < best - 1e-6) { best = d; pick = i; }
+  });
+  return pick;
+}
+
+function stepDraw(w: World, inputs: Inputs) {
+  const d = w.draw!, teams = humans(w);
+  const seen = () => { w.prev = { ...inputs.home }; if (w.guest) w.guest.prev = { ...inputs.away }; };
+  for (const team of teams) {
+    const input = inputs[team], prev = padOf(w, team)!.prev;
+    // Uusi nuoli valitsee suunnan. Nuolen nosto ei muuta sitä, joten valinta pysyy.
+    const sx = Math.sign(input.x), sy = Math.sign(input.y);
+    if ((sx && sx !== Math.sign(prev.x ?? 0)) || (sy && sy !== Math.sign(prev.y ?? 0))) d[team === 'home' ? 'aim' : 'foeAim'] = { x: input.x, y: input.y };
+    if (input.change && !prev.change) {
+      // Erän alussa vaihtuu koko kentällinen, maalin jälkeen yksi pelaaja. Katkolla vaihto on heti valmis.
+      if (w.clock >= MATCH.length) callChange(w, team, SKATERS); else if (!d.swapped?.includes(team)) { askChange(w, team); d.swapped = [...(d.swapped ?? []), team]; }
+      finishChanges(w, team);
+    }
+  }
+  if (d.stage === 'setup') {
+    d.t += DT;
+    let ready = true;
+    w.players.forEach((p, i) => { if (!p.out && !walkTo(p, drawSpot(w, i), TUNE.run * 1.1)) ready = false; });
+    if ((ready || d.t > DRAW.run) && !w.holdDraw) { toDrawSpots(w); d.stage = 'wait'; d.t = 0; }
+    seen();
+    return;
+  }
+  d.t += realDT(w);
+  if (d.stage === 'wait' && d.t >= d.whistle) d.stage = 'live';
+  const late = d.t - d.whistle; // negatiivinen = pilli ei ole vielä soinut
+
+  const presses: { team: Team; x: number; y: number }[] = [];
+  // Painalluksen pitää olla uusi. Selvästi ennen pilliä painettu ei vielä haittaa.
+  for (const team of teams) if (inputs[team].passLow && !padOf(w, team)!.prev.passLow && late > -DRAW.early) presses.push({ team, ...(team === 'home' ? d.aim : d.foeAim) });
+  for (const team of ['home', 'away'] as Team[])
+    if (!teams.includes(team) && late >= d.ai[team].at) presses.push({ team, x: d.ai[team].x, y: d.ai[team].y });
+  seen();
+  if (!presses.length) return;
+
+  // Samalla hetkellä painaneista arvotaan
+  const p = presses[presses.length > 1 && random(w) < 0.5 ? 1 : 0], foe: Team = p.team === 'home' ? 'away' : 'home';
+  const forward = p.y * goalDir(p.team) > 0.5 && Math.abs(p.x) < 0.3;
+  if (d.stage === 'wait') winDraw(w, foe, 0, -goalDir(foe), 'early');
+  else if (forward && late > DRAW.forward) winDraw(w, foe, 0, -goalDir(foe), 'draw');
+  else winDraw(w, p.team, p.x, p.y, forward ? 'through' : 'draw');
+}
+
+function winDraw(w: World, team: Team, x: number, y: number, how: 'draw' | 'early' | 'through') {
+  const i = center(w, team), p = w.players[i], foe = w.players[center(w, team === 'home' ? 'away' : 'home')], f = goalDir(team);
+  w.draw = null;
+  // early: tapahtuma kuuluu varaslähdön tehneelle
+  w.event = { type: how, team: how === 'early' ? foe.team : team, time: w.time };
+  take(w, i);
+  p.noTouch = 0; foe.noTouch = 0.35; foe.stun = how === 'through' ? DRAW.stun : 0.3;
+  if (how === 'through') {
+    // Itselle vastustajan jalkojen välistä
+    p.facing = (f * Math.PI) / 2;
+    p.deke = { type: 'through', t: 0, dir: p.facing, side: -p.hand as 1 | -1, speed: 8 };
+    return;
+  }
+  // Alas pakille, sivulle laiturille: syöttö lähtee samaan kohteeseen, joka näytettiin
+  const q = w.players[drawTarget(w, team, { x, y }) ?? i], dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy);
+  pass(w, p, 'passLow', l ? { x: dx / l, y: dy / l } : { x: 0, y: -f });
+}
+
+// ---------- Kello ----------
+function endPeriod(w: World) {
+  w.clock = 0; w.event = null; w.restart = null; w.hold = null; w.volley = null;
+  if (w.guest) { w.guest.hold = null; w.guest.volley = null; }
+  Object.assign(w.ball, { owner: null, kind: 'loose', z: 0, vx: 0, vy: 0, vz: 0 });
+  for (const p of w.players) { p.charge = null; p.deke = null; p.tackle = null; p.block = null; p.swing = null; p.save = null; p.down = 0; p.stun = 0; }
+  // Pudotuspelin tasatilanteesta jatkoajalle, jossa ensimmäinen maali ratkaisee
+  if (w.period >= MATCH.periods && !(w.knockout && w.score.home === w.score.away)) w.over = true;
+  else w.breakTime = DT;
+}
+
+/** Erätauolla ja ottelun lopussa pelaajat kerääntyvät oman penkkinsä eteen ja liikehtivät paikoillaan. */
+function stepBreak(w: World) {
+  w.players.forEach((p, i) => {
+    if (p.out) return;
+    const k = i % 6, s = p.team === 'home' ? 1 : -1, spot = { x: -8.7 + (k % 2) * 1.2, y: s * (2.6 + k * 1.05) };
+    if (Math.hypot(p.x - spot.x, p.y - spot.y) > 1.3) { walkTo(p, spot, TUNE.run); return; }
+    const t = w.time + i * 1.7, to = { x: spot.x + Math.sin(t * 0.9) * 0.45, y: spot.y + Math.cos(t * 0.7) * 0.4 };
+    walkTo(p, to, 0.9);
+    // Katse kiertää penkin, kavereiden ja kentän välillä
+    turnTo(p, Math.sin(t * 0.45) > 0.2 ? Math.PI : Math.atan2(s * 5.2 - p.y, -8 - p.x), 5);
+  });
+}
+
+/** Liike ilman pallopeliä: juoksu paikalle maalin ympäri. Palauttaa true, kun on perillä. */
+function walkTo(p: Player, spot: { x: number; y: number }, speed: number): boolean {
+  let { x, y } = spot;
+  const s = Math.sign(p.y), behind = Math.abs(p.y) > GOAL.line + GOAL.depth / 2 && Math.abs(p.x) < GOAL.halfW + 0.7 && s * y < Math.abs(p.y);
+  if (behind) { x = (Math.sign(p.x) || 1) * (GOAL.halfW + 1); y = p.y; }
+  const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy), step = speed * DT;
+  if (d <= step) { p.x = x; p.y = y; p.vx = p.vy = 0; p.sprinting = false; return !behind; }
+  p.vx = (dx / d) * speed; p.vy = (dy / d) * speed; p.sprinting = false;
+  p.x += p.vx * DT; p.y += p.vy * DT;
+  turnTo(p, Math.atan2(dy, dx), 9);
+  p.stride = (p.stride + (step * Math.PI * 2) / 3.1) % (Math.PI * 2);
+  return false;
+}
+
+/** Seuraava erä alkaa: pelaajat juoksevat aloituspaikoilleen. Pelissä sen käynnistää pelaaja taukovalikosta. */
+export function nextPeriod(w: World) {
+  if (w.over || w.breakTime <= 0) return;
+  w.period++; w.clock = MATCH.length; w.breakTime = 0;
+  for (const p of [...w.players, ...w.bench.home, ...w.bench.away]) { p.energy = Math.min(1, p.energy + MATCH.rest); p.hurt = false; }
+  for (const team of ['home', 'away'] as Team[]) settle(w, team);
+  faceoff(w, true);
+}
+
+const identity = (p: Identity): Identity => ({ number: p.number, hand: p.hand, energy: p.energy, hurt: p.hurt, place: p.place });
+
+const SKATERS = [0, 1, 2, 3, 4], isBack = (place: number) => place === 3 || place === 4;
+/** Kuinka väärällä pelipaikalla pelaaja on: 0 = omalla, 1 = hyökkääjä puolustajana tai päinvastoin. */
+export function misfit(p: Player): number {
+  const at = ROLES.indexOf(p.role);
+  return p.place === at ? 0 : isBack(p.place) === isBack(at) ? MISFIT.side : 1;
+}
+
+/** Tilalle tuleva: saman pelipaikan pelaaja. Loukkaantuneen paikalla kiertävät muutkin, pirtein ja sopivin ensin. */
+function substitute(w: World, team: Team, i: number, taken: Set<number>): Identity | null {
+  const at = i % 6, free = w.bench[team].filter((q) => !q.hurt && !taken.has(q.number)), own = free.find((q) => q.place === at);
+  if (own && !w.bench[team].some((q) => q.hurt && q.place === at)) return own;
+  const score = (q: Identity) => q.energy - (q.place === at ? 0 : isBack(q.place) === isBack(at) ? 0.1 : 0.3);
+  return free.reduce<Identity | null>((best, q) => (!best || score(q) > score(best) ? q : best), null);
+}
+
+/** Lähetä pelaajat vaihtoon väsyneimmästä alkaen, enintään most. Vain energiaa under väsyneemmät, joiden tilalle on gain verran pirteämpi. */
+function callChange(w: World, team: Team, slots: number[], under = Infinity, gain = -Infinity, most = 5): number {
+  const first = team === 'home' ? 0 : 6, line = w.players.slice(first, first + 5);
+  const taken = new Set(line.filter((p) => p.changing && p.next !== null).map((p) => p.next!));
+  let n = 0;
+  for (const i of [...slots].sort((a, b) => line[a].energy - line[b].energy)) {
+    const p = line[i];
+    if (n >= most || p.energy >= under) break;
+    if (p.out || p.changing) continue;
+    const q = substitute(w, team, i, taken);
+    if (!q || q.energy < p.energy + (q.place === i ? gain : Math.max(gain, 0))) continue;
+    p.changing = true; p.next = q.number; taken.add(q.number); n++;
+  }
+  return n;
+}
+
+function swapWithBench(w: World, i: number) {
+  const p = w.players[i], bench = w.bench[p.team];
+  let k = bench.findIndex((q) => q.number === p.next && !q.hurt);
+  if (k < 0 && !p.out) {
+    const q = substitute(w, p.team, i, new Set(w.players.filter((o) => o !== p && o.team === p.team && o.next !== null).map((o) => o.next!)));
+    k = q ? bench.indexOf(q) : -1; // tulija ehti lähteä tuuraamaan loukkaantunutta
+  }
+  p.changing = false; p.next = null;
+  if (p.out || k < 0) return;
+  const fresh = bench[k];
+  bench[k] = identity(p);
+  Object.assign(p, fresh);
+}
+function finishChanges(w: World, team: Team) { w.players.forEach((p, i) => { if (p.team === team && p.changing) swapWithBench(w, i); }); }
+
+/** Loukkaantuneet ovat toipuneet: jokainen palaa omalle pelipaikalleen. */
+function settle(w: World, team: Team) {
+  const first = team === 'home' ? 0 : 6, line = w.players.slice(first, first + 5), bench = w.bench[team];
+  line.forEach((p, i) => {
+    if (p.out || p.place === i) return;
+    const k = bench.findIndex((q) => q.place === i), mate = line.find((q) => !q.out && q.place === i), was = identity(p);
+    if (k >= 0) { Object.assign(p, bench[k]); bench[k] = was; }
+    else if (mate) { Object.assign(p, identity(mate)); Object.assign(mate, was); }
+    p.changing = false; p.next = null;
+  });
+}
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+/** Satunnaisluku pelin omasta tilasta, jotta sama syöte tuottaa aina saman pelin. */
+export function random(w: World) { w.seed = (w.seed * 48271) % 2147483647; return w.seed / 2147483647; }
+
+export function angleDiff(a: number, b: number): number {
+  return Math.atan2(Math.sin(a - b), Math.cos(a - b));
+}
+function turnTo(p: Player, angle: number, rate: number) {
+  const d = angleDiff(angle, p.facing);
+  p.facing += Math.sign(d) * Math.min(Math.abs(d), rate * DT);
+}
+
+/** Mailan asento harhautuksen vaiheessa. */
+export function dekeArm(p: Player): DekeArm | null {
+  if (!p.deke || p.deke.type === 'spin') return null;
+  const k = p.deke.t / DEKE[p.deke.type].time;
+  if (p.deke.type === 'tip') return k > 0.08 && k < 0.92 ? 'tip' : null;
+  return k < 0.3 ? 'toe1' : k < 0.65 ? 'toe2' : 'toe3';
+}
+
+/** Lavan kohta kentällä. Skaalattu niin, että se osuu piirretyn hahmon lapaan. */
+export function bladePoint(p: Player): { x: number; y: number } {
+  const c = Math.cos(p.facing), s = Math.sin(p.facing);
+  const arm = dekeArm(p), at = arm ? DEKE_BLADE[arm] : CARRY;
+  const side = at.side * p.hand;
+  return {
+    x: p.x + ((c * at.fwd - s * side) * SPRITE.scale) / PX,
+    y: p.y + ((s * at.fwd + c * side) * SPRITE.scale * SPRITE.ground) / PY,
+  };
+}
+
+// ---------- Törmäykset ----------
+type Body = { x: number; y: number; vx: number; vy: number };
+
+function bounce(b: Body, nx: number, ny: number, restitution: number) {
+  const v = b.vx * nx + b.vy * ny; // n osoittaa esteeseen päin
+  if (v > 0) { b.vx -= nx * v * (1 + restitution); b.vy -= ny * v * (1 + restitution); }
+}
+
+function keepInRink(b: Body, r: number, restitution: number): boolean {
+  const over = rinkDistance(b.x, b.y) + r;
+  if (over <= 0) return false;
+  const [nx, ny] = rinkNormal(b.x, b.y);
+  b.x -= nx * over; b.y -= ny * over;
+  bounce(b, nx, ny, restitution);
+  return true;
+}
+
+function keepOutOfGoals(b: Body, r: number, restitution: number): boolean {
+  let hit = false;
+  for (const side of [-1, 1]) {
+    const hw = GOAL.halfW + r, hd = GOAL.depth / 2 + r;
+    const dx = b.x, dy = b.y - side * (GOAL.line + GOAL.depth / 2);
+    const ox = hw - Math.abs(dx), oy = hd - Math.abs(dy);
+    if (ox <= 0 || oy <= 0) continue;
+    hit = true;
+    if (ox < oy) { const s = Math.sign(dx) || 1; b.x += s * ox; bounce(b, -s, 0, restitution); }
+    else { const s = Math.sign(dy) || 1; b.y += s * oy; bounce(b, 0, -s, restitution); }
+  }
+  return hit;
+}
+
+// ---------- Pelaajat ----------
+function moveDeke(p: Player) {
+  const d = p.deke!, { time, shift } = DEKE[d.type];
+  d.t += DT;
+  const k = Math.min(1, d.t / time);
+  const shape = (Math.PI / 2) * Math.sin(Math.PI * k);
+  const lateral = (shift / time) * shape * d.side;
+  const c = Math.cos(d.dir), s = Math.sin(d.dir);
+  p.vx = c * d.speed - s * lateral; p.vy = s * d.speed + c * lateral;
+  const ease = k * k * (3 - 2 * k);
+  p.facing = d.dir + d.side * (d.type !== 'through' ? ease * Math.PI * 2 : Math.sin(Math.PI * k) * 0.35);
+  if (k >= 1) { p.deke = null; p.facing = d.dir; p.dekeWait = 0.3; p.vx = c * d.speed; p.vy = s * d.speed; }
+  p.x += p.vx * DT; p.y += p.vy * DT;
+  p.stride = (p.stride + 7 * DT * 2) % (Math.PI * 2);
+}
+
+function startDeke(w: World, p: Player, type: 'spin' | 'tip') {
+  // Oikealta laukova pyörähtää napautuksella vastapäivään ja kärkiveivissä myötäpäivään
+  const side = (type === 'spin' ? -p.hand : p.hand) as 1 | -1;
+  p.deke = { type, t: 0, dir: p.facing, side, speed: Math.max(4, p.vx * Math.cos(p.facing) + p.vy * Math.sin(p.facing)) };
+  p.charge = null; p.swing = null;
+  p.energy = Math.max(0, p.energy - ENERGY.deke);
+  // Lähellä oleva puolustaja horjahtaa yleensä harhautukseen
+  w.players.forEach((q) => {
+    if (q.team === p.team || q.role === 'G' || isHuman(w, q)) return;
+    if (Math.hypot(q.x - p.x, q.y - p.y) < 2.6 && random(w) < 0.7) q.stun = Math.max(q.stun, POKE.beaten);
+  });
+}
+
+function movePlayer(p: Player, input: { x: number; y: number; sprint: boolean }) {
+  if (p.deke) { moveDeke(p); return; }
+  if (p.block) { // liuku polven varassa
+    const f = Math.exp(-7 * DT);
+    p.vx *= f; p.vy *= f; p.x += p.vx * DT; p.y += p.vy * DT; p.sprinting = false;
+    return;
+  }
+  if (p.charge?.move === 'slap') {
+    // Lämäri lyödään paikaltaan: nuolet vain tähtäävät ja pelaaja kääntyy kohti maalia
+    input = { x: 0, y: 0, sprint: false };
+    turnTo(p, Math.atan2(goalDir(p.team) * GOAL.line - p.y, -p.x), TUNE.turn);
+  }
+  if (p.tackle) {
+    p.vx = Math.cos(p.tackle.dir) * TACKLE[p.tackle.type].speed; p.vy = Math.sin(p.tackle.dir) * TACKLE[p.tackle.type].speed;
+    p.facing = p.tackle.dir;
+    p.x += p.vx * DT; p.y += p.vy * DT;
+    p.stride = (p.stride + 0.3) % (Math.PI * 2);
+    return;
+  }
+  const len = Math.hypot(input.x, input.y);
+  const moving = len > 0.15;
+  p.sprinting = moving && input.sprint && !p.charge;
+  const k = moving ? Math.min(len, 1) / len : 0;
+  const tired = 1 - Math.min(1, p.energy / ENERGY.fresh);
+  const max = (p.sprinting ? TUNE.sprint * (1 - 0.32 * tired) : TUNE.run * (1 - 0.26 * tired)) * (p.charge ? MOVES[p.charge.move].slow : 1) * (p.stun > 0 ? 0.35 : 1) * (1 - MISFIT.speed * misfit(p));
+  const dx = input.x * k * max - p.vx, dy = input.y * k * max - p.vy;
+  const d = Math.hypot(dx, dy);
+  const step = (moving ? TUNE.accel : TUNE.brake) * DT;
+  if (d <= step) { p.vx += dx; p.vy += dy; }
+  else { p.vx += (dx / d) * step; p.vy += (dy / d) * step; }
+  if (p.swing) turnTo(p, p.swing.dir, 22);
+  else if (moving) turnTo(p, Math.atan2(input.y, input.x), TUNE.turn);
+  p.energy = clamp(p.energy + DT * (p.sprinting ? -ENERGY.sprint : moving ? -ENERGY.run * k * len : ENERGY.rest), 0, 1);
+  p.x += p.vx * DT; p.y += p.vy * DT;
+  p.stride = (p.stride + (Math.hypot(p.vx, p.vy) * DT * Math.PI * 2) / 3.1) % (Math.PI * 2);
+}
+
+/** Juoksulinjat kohtaavat: pallo voi pompata tietokoneen pallolliselta jollekin muulle kentällä. */
+function bumpBall(w: World) {
+  const b = w.ball, o = b.owner === null ? null : w.players[b.owner];
+  if (w.autopilot || !w.ai || !o || o.role === 'G' || w.time < w.bumpAt) return;
+  for (const p of w.players) {
+    if (p.team === o.team || !padOf(w, p.team) || p.role === 'G' || p.out || p.changing || p.down > 0 || p.tackle || p.stun > 0) continue;
+    const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1e-6;
+    if (d > BUMP.near || ((p.vx - o.vx) * dx + (p.vy - o.vy) * dy) / d < BUMP.speed) continue;
+    w.bumpAt = w.time + BUMP.wait; // yksi arpa kohtaamista kohti
+    if (random(w) > levelOf(w).bump * (isHuman(w, p) ? 1 : BUMP.mate) * (o.deke ? 0.3 : 1)) return;
+    // Kenelle pallo pomppaa: lähempi todennäköisemmin, oma tai vastustaja
+    const others = w.players.filter((q) => q !== p && q !== o && q.role !== 'G' && !q.out && q.down <= 0 && !q.changing);
+    const weight = others.map((q) => (q.team === p.team ? levelOf(w).mate : 1) / (Math.hypot(q.x - b.x, q.y - b.y) + 2));
+    let r = random(w) * weight.reduce((a, v) => a + v, 0), i = 0;
+    while (i < others.length - 1 && (r -= weight[i]) > 0) i++;
+    strip(w, o); p.noTouch = Math.max(p.noTouch, 0.4);
+    const q = others[i], far = q ? Math.hypot(q.x - b.x, q.y - b.y) : 5, v = clamp(7 + far * 0.7, 8, 15), t = far / v;
+    const dir = q ? Math.atan2(q.y + q.vy * t * 0.7 - b.y, q.x + q.vx * t * 0.7 - b.x) : random(w) * 6.28;
+    knock(w, p.team, dir + (random(w) - 0.5) * 0.2, v);
+    b.vz = 1.5 + random(w) * 1.8;
+    w.event = { type: 'bump', team: p.team, time: w.time };
+    return;
+  }
+}
+
+function separate(w: World) {
+  const P = w.players;
+  const mobile = (p: Player) => !p.out && p.role !== 'G' && (p.team === 'home' || w.ai);
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+    const a = P[i], b = P[j], ma = mobile(a), mb = mobile(b);
+    if (!ma && !mb) continue;
+    if (a.out || b.out || a.down > 0 || b.down > 0) continue; // kaatuneen yli pääsee
+    if (w.restart?.stage === 'setup' && w.restart.block.length) continue; // asettumisessa ei törmäillä
+    if (a.team !== b.team && (a.deke || b.deke)) continue; // harhautuksella pääsee ohi
+    const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) || 1e-6;
+    const over = TUNE.radius * 2 - d;
+    if (over <= 0) continue;
+    const nx = dx / d, ny = dy / d, share = ma && mb ? 0.5 : 1;
+    if (ma) { a.x += nx * over * share; a.y += ny * over * share; bounce(a, -nx, -ny, 0); }
+    if (mb) { b.x -= nx * over * share; b.y -= ny * over * share; bounce(b, nx, ny, 0); }
+  }
+}
+
+// ---------- Syötöt ja laukaukset ----------
+export const chargePower = (c: { move: Shot; t: number }) => Math.min(1, c.t / MOVES[c.move].time);
+/** Mittarin vaikutus hajontaan: tarkin 3/4 kohdalla, hyvä myös 1/4 kohdalla, täytenä koko ajan huonompi. */
+export function meterSpread(c: { move: Shot; t: number }): number {
+  const m = MOVES[c.move], k = chargePower(c);
+  if (k >= 1) return SHOT.full + (SHOT.over - SHOT.full) * Math.min(1, (c.t - m.time) / (m.limit - m.time));
+  const i = SHOT.meter.findIndex(([at]) => at > k), [a, u] = SHOT.meter[i - 1], [b, v] = SHOT.meter[i];
+  return u + ((v - u) * (k - a)) / (b - a);
+}
+/** Paikaltaan lämäri, liikkeestä ranneveto. */
+const chargeMove = (p: Player): Shot => (Math.hypot(p.vx, p.vy) < SHOT.still ? 'slap' : 'wrist');
+const shootCharged = (w: World, p: Player, input: { x: number; y: number }) =>
+  shoot(w, p, p.charge!.move, chargePower(p.charge!), input, meterSpread(p.charge!));
+
+/** Vaparin syötön saanut seisoo hetken vetovalmiina. Pohjaan jäänyt syöttönuoli ei liikuta häntä. */
+function standing(w: World, c: Pad, input: Input): boolean {
+  const r = c.ready;
+  if (!r || w.ball.owner !== r.slot) return false;
+  return w.time - r.at < ONETIMER.still || Math.hypot(input.x - r.hold.x, input.y - r.hold.y) < 0.2;
+}
+
+/** Suora laukaus: sivulta tulevasta syötöstä lämäri, muuten ranneveto. Hajonta kulman, vauhdin ja korkeuden mukaan. */
+function directShot(w: World, p: Player, from: { vx: number; vy: number; z: number }, pass: boolean, input: { x: number; y: number }) {
+  const v = Math.hypot(from.vx, from.vy), gx = -p.x, gy = goalDir(p.team) * GOAL.line - p.y, g = Math.hypot(gx, gy) || 1;
+  const along = v > 2 ? Math.abs(from.vx * gx + from.vy * gy) / (v * g) : 1; // 0 = suoraan sivulta
+  const spread = 0.55 + 0.9 * along + (v > 20 ? 0.15 : 0) + (from.z > 0.4 ? 0.2 : 0) + (w.ball.far ? SETPLAY.wild : 0); // koko kentän ilmasyötöstä vaikea osua
+  // Vaparista seisovilta jaloilta: kova ja tarkka
+  if (pass && !w.ball.far && w.setPlay?.team === p.team && w.setPlay.target === w.players.indexOf(p)) { w.setPlay.t = 0; shoot(w, p, 'slap', ONETIMER.power, input, ONETIMER.spread, true); return; }
+  shoot(w, p, pass && !w.ball.far && along < SHOT.side ? 'slap' : 'wrist', 0.6, input, spread, true);
+}
+const goalDir = (team: Team) => (team === 'home' ? -1 : 1);
+
+/** Syötöt lähtevät heti painalluksesta. */
+/** Pelaajan syöttö eteenpäin on terävä: omalta alueelta täysi (1), muualta osittain. from = etenemisen osuus suunnasta, josta etu alkaa. */
+export const CRISP = { from: 0.25, own: 3, rest: 0.6, back: 0.4, speed: 25.5, cone: 0.62, lead: [0.35, 0.7, 1], side: 0.9, steal: 0.24, cut: 0.6 };
+function crispness(w: World, team: Team, dir: number, y: number): number {
+  if (!padOf(w, team)) return 0;
+  if (Math.sin(dir) * goalDir(team) < CRISP.from) return CRISP.back; // sivulle ja taakse
+  return y * -goalDir(team) > CRISP.own ? 1 : CRISP.rest;
+}
+/** Lähimmän vastustajan etäisyys syöttölinjasta. */
+function laneGap(w: World, team: Team, a: { x: number; y: number }, b: { x: number; y: number }): number {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1e-6;
+  let best = 9;
+  for (const f of w.players) {
+    if (f.team === team || f.role === 'G' || f.out || f.down > 0) continue;
+    const t = clamp(((f.x - a.x) * dx + (f.y - a.y) * dy) / l2, 0, 1), k = t * (Math.sqrt(l2) / CRISP.speed) * 0.7; // vastustaja liikkuu syötön aikana
+    best = Math.min(best, Math.hypot(f.x + f.vx * k - a.x - dx * t, f.y + f.vy * k - a.y - dy * t));
+  }
+  return best;
+}
+/** Paras kohta syöttää juoksevalle: vapain linja pelaajan edestä tai vierestä. */
+function openLead(w: World, q: Player, b: { x: number; y: number }, speed: number) {
+  const t = Math.hypot(q.x - b.x, q.y - b.y) / speed, a = Math.atan2(q.y - b.y, q.x - b.x);
+  let best = -1e9, at = { x: q.x, y: q.y, gap: 0 };
+  for (const lead of CRISP.lead) for (const s of [0, -1, 1]) {
+    const x = q.x + q.vx * t * lead - Math.sin(a) * s * CRISP.side, y = q.y + q.vy * t * lead + Math.cos(a) * s * CRISP.side;
+    if (rinkDistance(x, y) > -0.3) continue;
+    const gap = laneGap(w, q.team, b, { x, y }), score = Math.min(gap, 1.6) - Math.abs(s) * 0.25 - Math.abs(lead - 0.7) * 0.3;
+    if (score > best) { best = score; at = { x, y, gap }; }
+  }
+  return at;
+}
+
+type PassPlan = {
+  dir: number; speed: number; rim: number; direct: boolean; // direct = suoraan omalle
+  target: number | null; point: { x: number; y: number } | null; path: { x: number; y: number }[];
+};
+
+/** Syötön suunnitelma ilman satunnaisuutta. Sama lasketaan myös ruudulla näkyvää reittiä varten. */
+/** Vapaalyöntipaikka: nuolen suunta luetaan siitä, koska pallo siirtyy lavassa, kun lyöjä kääntyy. */
+const freeSpot = (w: World) => w.restart?.kind === 'free' ? { x: w.restart.x, y: w.restart.y } : null;
+
+function planPass(w: World, p: Player, input: { x: number; y: number }, held: number, touch = false, free = freeSpot(w)): PassPlan {
+  const low = isHuman(w, p) ? PASS.quick : PASS.low, cone = touch ? PASS.touchCone : 0;
+  const b = w.ball, steer = Math.hypot(input.x, input.y) > 0.15, long = held >= PASS.tap;
+  const aim = steer ? Math.atan2(input.y, input.x) : p.facing;
+  const power = clamp((held - PASS.tap) / PASS.full, 0, 1);
+  const mates = w.players.map((q, i) => ({ q, i })).filter(({ q }) => q !== p && !q.out && q.team === p.team && q.role !== 'G');
+  const X = RINK.halfW - TUNE.ballRadius, Y = RINK.halfL - TUNE.ballRadius;
+  const c = Math.cos(aim), s = Math.sin(aim), eye = free ?? b;
+
+  // Laitaa pitkin. Maalin takana vain selvästi sivulle osoitettuna ja päätylaidan vieressä,
+  // muualla pitkällä painalluksella sivulaidan suuntaan.
+  const behind = Math.abs(b.y) > GOAL.line && Math.abs(c) > 0.9 && RINK.halfL - Math.abs(p.y) < PASS.nearEnd;
+  const along = Math.abs(b.y) <= GOAL.line && X - Math.abs(b.x) < PASS.near && Math.abs(s) > 0.9;
+  const rim = steer && (behind || (long && along));
+
+  // Vaparista pitkäkin painallus syöttää nuolen suunnassa olevalle, vain kovempaa
+  if (free || (!long && !rim)) {
+    const hard = free && long ? PASS.hardMin + (PASS.hardMax - PASS.hardMin) * power : 0;
+    // Napautus: suoraan omalle, jos nuolen suunnassa on joku
+    let best = 1e9, pick: PassPlan | null = null;
+    for (const { q, i } of mates) {
+      const crisp = crispness(w, p.team, Math.atan2(q.y - b.y, q.x - b.x), b.y);
+      if (crisp > 0) {
+        // Terävä syöttö eteenpäin: lähin vapaalla linjalla oleva, kovempi vauhti ja tarkka ennakko
+        const speed = Math.max(hard, low + (CRISP.speed - low) * crisp), at = openLead(w, q, b, speed), a = Math.atan2(at.y - b.y, at.x - b.x), d = Math.hypot(at.x - b.x, at.y - b.y);
+        // Vaparissa nuolen suunta ratkaisee (tasatilanteessa kauempi), muuten myös etäisyys ja vapaa linja
+        const off = Math.abs(angleDiff(Math.atan2(q.y - eye.y, q.x - eye.x), aim)), score = (free && steer ? off - d * 0.004 : off * 0.8 + d * 0.02 + Math.max(0, 0.9 - at.gap) * 0.5 * crisp) + (q.changing || q.down > 0 ? 0.6 : 0);
+        if (off < (steer ? Math.max(cone, CRISP.cone) : PASS.wideCone) && score < best) { best = score; pick = { dir: a, speed, rim: 0, direct: true, target: i, point: null, path: [] }; }
+        continue;
+      }
+      const t = Math.hypot(q.x - b.x, q.y - b.y) / low;
+      const a = Math.atan2(q.y + q.vy * t * 0.7 - b.y, q.x + q.vx * t * 0.7 - b.x), off = Math.abs(angleDiff(free ? Math.atan2(q.y - eye.y, q.x - eye.x) : a, aim));
+      const score = off + t * low * (free && steer ? -0.004 : 0.015) + (q.changing || q.down > 0 ? 0.4 : 0);
+      if (off < (steer ? Math.max(cone, PASS.cone) : PASS.wideCone) && score < best) {
+        best = score; pick = { dir: a, speed: low, rim: 0, direct: true, target: i, point: null, path: [] };
+      }
+    }
+    if (pick) return pick;
+  }
+
+  let dir = aim, length = 0, speed = long ? PASS.hardMin + (PASS.hardMax - PASS.hardMin) * power : PASS.space;
+  if (rim) {
+    // Pallo ohjataan loivasti laitaan, jota pitkin se liukuu
+    const [wx, wy] = behind ? [0, Math.sign(b.y)] : [Math.sign(b.x), 0];
+    dir = Math.atan2(s * (wy ? 0 : 1) + wy * 0.45, c * (wx ? 0 : 1) + wx * 0.45);
+    if (long) length = 10 + 22 * power;
+    else {
+      length = 7 - Math.sign(c) * b.x + (Math.PI / 2) * 3 + 17; // napautus maalin takaa: suunnilleen keskialueelle
+      speed = PASS.rimEnd + length * PASS.rimFriction;
+    }
+  } else {
+    // Kimmoke: suunta tarkentuu, jos laidan kautta löytyy oma pelaaja
+    const tx = (Math.sign(c) * X - b.x) / (c || 1e-9), ty = (Math.sign(s) * Y - b.y) / (s || 1e-9), side = tx < ty;
+    let best: number = PASS.bankCone;
+    for (const { q } of mates) {
+      if (q.changing || q.down > 0 || Math.abs(side ? s : c) < 0.3) continue; // kohtisuoraan laitaan osoitettu syöttö menee suoraan
+      const wall = side ? Math.sign(c) * X : Math.sign(s) * Y;
+      const from = side ? b.x : b.y, to = side ? q.x : q.y;
+      const across = wall - from + (wall - to) / TUNE.boards; // laita syö osan vauhdista, joten kulma muuttuu
+      const a = side ? Math.atan2(q.y - b.y, across) : Math.atan2(across, q.x - b.x);
+      const off = Math.abs(angleDiff(a, aim));
+      // Päätylaidan kautta ei tähdätä maalin läpi
+      const cross = b.x + ((Math.sign(s) * GOAL.line - b.y) * Math.cos(a)) / (Math.sin(a) || 1e-9);
+      if (!side && Math.abs(b.y) < GOAL.line && Math.abs(cross) < 1.8) continue;
+      if (off < best) { best = off; dir = a; }
+    }
+  }
+  const path = tracePass(b, Math.cos(dir) * speed, Math.sin(dir) * speed, length);
+  // Vastaanottaja on se, joka ehtii ensimmäisenä pallon reitille
+  let target: number | null = null, point: PassPlan['point'] = null, first = 1e9;
+  for (const { q, i } of mates) {
+    const slow = q.changing || q.down > 0 ? 3 : 0;
+    const at = path.find((k) => k.t > 0.25 && k.v < TUNE.catchSpeed - 1 && Math.hypot(q.x - k.x, q.y - k.y) / 7 + slow < k.t + 0.15);
+    if (at && at.t < first) { first = at.t; target = i; point = { x: at.x, y: at.y }; }
+  }
+  if (rim && !long) {
+    // Napautus maalin takaa: sen puolen puolustaja laitaan vastaan, tai laituri jos puolustaja itse syöttää
+    const side = Math.sign(c), end = Math.sign(b.y), roles: Role[] = side * -goalDir(p.team) < 0 ? ['LD', 'LW'] : ['RD', 'RW'];
+    const mate = roles.map((r) => mates.find(({ q }) => q.role === r)).find((m) => m);
+    if (mate) { target = mate.i; point = { x: side * 9.2, y: end * clamp(mate.q.y * end, 4, 11) }; }
+  }
+  if (!point) { const end = path[path.length - 1]; point = { x: end.x, y: end.y }; }
+  return { dir, speed, rim: length, direct: false, target, point, path };
+}
+
+/** Ilmasyöttö: napautus omalle tai lyhyesti nuolen suuntaan, pitkä painallus vähintään puoli kenttää. */
+function planLob(w: World, p: Player, input: { x: number; y: number }, held: number, rover: number | null) {
+  const b = w.ball, steer = Math.hypot(input.x, input.y) > 0.15, long = held >= PASS.tap;
+  const aim = steer ? Math.atan2(input.y, input.x) : p.facing, s = goalDir(p.team);
+  const mates = w.players.map((q, i) => ({ q, i })).filter(({ q }) => q !== p && !q.out && q.team === p.team && q.role !== 'G');
+  const over = !long && b.y * s > GOAL.line; // hyökkäysmaalin takaa kohotus maalin yli eteen
+  let to: { x: number; y: number }, target: number | null = null, T = 0;
+  const flight = (d: number) => clamp(0.62 + d * 0.036, 0.75, 1.65);
+  if (over) {
+    to = { x: Math.abs(input.x) > 0.35 ? Math.sign(input.x) * 1.8 : 0, y: s * (GOAL.line - 4) }; T = 1.15;
+  } else if (long && rover !== null && Math.sin(aim) * s > 0.3) {
+    // Puolustuspään vaparista: suoraan eteen maalin edustalle, viistoon hyökkäyspään kulmaan
+    const side = Math.abs(Math.cos(aim)) > 0.35 ? Math.sign(Math.cos(aim)) : 0;
+    to = side ? { x: side * SETPLAY_ROAM.cx, y: s * SETPLAY_ROAM.cy } : { x: 0, y: s * SETPLAY_ROAM.y }; target = rover;
+  } else if (long) {
+    // Leveyssuunnassa pysytään kentällä: puuttuva pituus otetaan kentän suunnassa
+    const power = clamp((held - PASS.tap) / PASS.full, 0, 1), length = PASS.lobMin + (PASS.lobMax - PASS.lobMin) * power;
+    const x = clamp(b.x + Math.cos(aim) * length, -8.2, 8.2), side = Math.abs(Math.sin(aim)) < 0.3;
+    const y = side ? b.y : b.y + Math.sign(Math.sin(aim)) * Math.sqrt(Math.max(0, length * length - (x - b.x) ** 2));
+    to = { x, y: clamp(y, -17.6, 17.6) };
+  } else {
+    let best = 1e9; to = { x: clamp(b.x + Math.cos(aim) * PASS.chip, -9, 9), y: clamp(b.y + Math.sin(aim) * PASS.chip, -18.5, 18.5) };
+    for (const { q, i } of mates) {
+      const d = Math.hypot(q.x - b.x, q.y - b.y), t = flight(d) * 0.7, x = q.x + q.vx * t, y = q.y + q.vy * t;
+      const off = Math.abs(angleDiff(Math.atan2(y - b.y, x - b.x), aim));
+      const score = off + d * 0.015 + (q.changing || q.down > 0 ? 0.4 : 0);
+      if (d < PASS.lobMin && off < (steer ? PASS.cone : PASS.wideCone) && score < best) { best = score; target = i; to = { x: clamp(x, -9.3, 9.3), y: clamp(y, -19, 19) }; }
+    }
+  }
+  if (!over) T = flight(Math.hypot(to.x - b.x, to.y - b.y));
+  if (target === null) {
+    let best = 1e9;
+    for (const { q, i } of mates) {
+      const d = Math.hypot(q.x - to.x, q.y - to.y) + (q.changing || q.down > 0 ? 8 : 0);
+      if (d < best) { best = d; target = i; }
+    }
+  }
+  const path = Array.from({ length: 25 }, (_, n) => {
+    const t = (n / 24) * T;
+    return { x: b.x + ((to.x - b.x) * n) / 24, y: b.y + ((to.y - b.y) * n) / 24, z: (TUNE.gravity * t * (T - t)) / 2 };
+  });
+  return { to, T, target, over, path };
+}
+
+/** Pallon reitti maata pitkin samoilla säännöillä kuin pelissä, enintään yksi kimmoke. */
+function tracePass(from: { x: number; y: number }, vx: number, vy: number, rim: number) {
+  const b = { x: from.x, y: from.y, vx, vy }, path: { x: number; y: number; t: number; v: number }[] = [];
+  let bounces = 0;
+  for (let n = 1; n <= 132; n++) {
+    const f = Math.exp(-(rim > 0 ? PASS.rimFriction : TUNE.ballFriction) * DT);
+    b.vx *= f; b.vy *= f; b.x += b.vx * DT; b.y += b.vy * DT;
+    const v = Math.hypot(b.vx, b.vy);
+    if (keepOutOfGoals(b, TUNE.ballRadius, 0.35)) break;
+    if (rim > 0) {
+      rim -= v * DT;
+      if (keepInRink(b, TUNE.ballRadius, 0)) { const k = v / (Math.hypot(b.vx, b.vy) || 1); b.vx *= k; b.vy *= k; }
+    } else if (keepInRink(b, TUNE.ballRadius, TUNE.boards) && ++bounces > 1) break;
+    if (n % 3 === 0) path.push({ x: b.x, y: b.y, t: n * DT, v });
+  }
+  if (!path.length) path.push({ x: b.x, y: b.y, t: DT, v: 0 });
+  return path;
+}
+
+/** Ruudulla näytettävä syöttö: vastaanottaja ja pitkän painalluksen reitti. */
+export function passPreview(w: World, input: { x: number; y: number }, team: Team = 'home') {
+  const c = padOf(w, team);
+  if (!c) return null;
+  const me = w.players[c.controlled];
+  if (keeperHolds(w, team)) {
+    const target = throwTarget(w, w.players[w.ball.owner!], c.hold ? c.hold.aim : input), q = target === null ? null : w.players[target];
+    return { target, path: c.hold && q ? [w.ball, q].map((k) => ({ x: k.x, y: k.y, z: 0 })) : [], air: false };
+  }
+  if (w.ball.owner !== c.controlled || me.charge) return null;
+  const h = c.hold;
+  if (h?.move === 'passHigh') { const plan = planLob(w, me, h.aim, h.t, w.restart?.rover ?? null); return { target: plan.target, path: plan.path, air: true }; }
+  const plan = planPass(w, me, h ? h.aim : input, h?.t ?? 0);
+  if (!h) return { target: plan.target, path: [], air: false }; // reitti näkyy vasta, kun nappi on pohjassa
+  const mate = plan.direct ? w.players[plan.target!] : null, from = { x: w.ball.x, y: w.ball.y };
+  return { target: plan.target, path: [from, ...(mate ? [{ x: mate.x, y: mate.y }] : plan.path)].map((q) => ({ x: q.x, y: q.y, z: 0 })), air: false };
+}
+
+function pass(w: World, p: Player, move: 'passLow' | 'passHigh', input: { x: number; y: number }, held = 0, touch = false) {
+  const b = w.ball, steer = Math.hypot(input.x, input.y) > 0.15;
+  const aim = steer ? Math.atan2(input.y, input.x) : p.facing;
+  p.charge = null; p.deke = null; p.noTouch = 0.35;
+  b.owner = null; b.curve = 0; b.rim = 0; b.bank = 0; b.crisp = 0; b.far = false; b.last = p.team; b.kind = 'pass'; b.z = Math.max(0.08, b.z); b.vz = 0;
+  const free = freeSpot(w), rover = w.restart?.rover ?? null, block = w.restart?.block ?? [], wall = w.restart?.wall ?? [];
+  b.direct = w.restart !== null; w.restart = null; // sisäänlyönnistä ei voi tehdä suoraan maalia
+  const tired = tiredness(p);
+  const c = seat(w, p.team);
+  if (c) c.volley = null;
+  w.passTarget = null; w.passPoint = null; w.passInput = { x: input.x, y: input.y };
+  const mates = w.players.map((q, i) => ({ q, i })).filter(({ q }) => q !== p && !q.out && q.team === p.team && q.role !== 'G');
+
+  let dir = aim;
+  if (move === 'passLow') {
+    const plan = planPass(w, p, input, held, touch, free);
+    b.crisp = plan.rim ? 0 : crispness(w, p.team, plan.dir, b.y);
+    dir = plan.dir + (random(w) - 0.5) * 0.5 * tired * (1 - 0.7 * b.crisp); // väsynyt syöttää epätarkemmin
+    b.rim = plan.rim ? Math.max(3, plan.rim + (random(w) - 0.5) * 2 * PASS.rimSpread) : 0;
+    b.bank = plan.direct ? 0 : 1;
+    if (random(w) < OVER.tiredPass * tired * (1 - 0.7 * b.crisp)) b.vz = 4.5 + random(w) * 2; // ja pallo voi pompata lavasta
+    b.vx = Math.cos(dir) * plan.speed; b.vy = Math.sin(dir) * plan.speed;
+    w.passTarget = plan.target; w.passPoint = plan.point;
+  } else {
+    const plan = planLob(w, p, input, held, rover), to = { ...plan.to }, long = held >= PASS.tap;
+    // Pitkä pallo karkaa joskus reilusti yli, väsyneeltä useammin
+    if (long && random(w) < OVER.lob + OVER.tiredLob * tired) { to.x = b.x + (to.x - b.x) * 1.7; to.y = b.y + (to.y - b.y) * 1.7; }
+    const vary = plan.over ? 0.25 : (long ? PASS.lobSpread : PASS.chipSpread) * (1 + tired);
+    to.x += (random(w) - 0.5) * vary; to.y += (random(w) - 0.5) * vary;
+    dir = Math.atan2(to.y - b.y, to.x - b.x);
+    b.vx = (to.x - b.x) / plan.T; b.vy = (to.y - b.y) / plan.T; b.vz = (TUNE.gravity * plan.T) / 2;
+    b.lob = true; b.far = plan.target === rover; w.passTarget = plan.target; w.passPoint = plan.to;
+  }
+  if (w.passTarget === null && w.passPoint) {
+    // Lähin oma pelaaja lähtee juoksemaan pallon tulopaikkaan
+    let best = 1e9;
+    for (const { q, i } of mates) {
+      const d = Math.hypot(q.x - w.passPoint.x, q.y - w.passPoint.y) + (q.changing || q.down > 0 ? 8 : 0);
+      if (d < best) { best = d; w.passTarget = i; }
+    }
+  }
+  if (block.length && rover === null && w.passTarget !== null) leaveWall(w, p.team, w.passTarget, wall.length ? wall : block.slice(0, 2), wall, move === 'passLow');
+  if (w.passTarget !== null && c) c.controlled = w.passTarget;
+  p.swing = { move, t: 0, dir };
+}
+
+function shoot(w: World, p: Player, move: Shot, power: number, input: { x: number; y: number }, spread: number, direct = false) {
+  const m = MOVES[move], b = w.ball;
+  const speed = (m.min + (m.max - m.min) * power) * (1 - MISFIT.power * misfit(p));
+  const aim = Math.hypot(input.x, input.y) > 0.15 ? Math.atan2(input.y, input.x) : p.facing;
+  const gy = goalDir(p.team) * GOAL.line;
+  const toGoal = Math.atan2(gy - b.y, -b.x);
+  p.charge = null; p.deke = null; p.noTouch = 0.35; b.rim = 0; w.passTarget = null; w.passPoint = null; w.restart = null; b.direct = false;
+  const c = seat(w, p.team);
+  if (c) c.volley = null;
+  b.shot = { team: p.team, number: p.number, counted: false, ease: misfit(p) }; // ease = maalivahdille helpompi
+  w.shots[p.team]++; w.touched[p.team] = w.players.indexOf(p);
+  b.zone = (b.y * goalDir(p.team) + RINK.halfL) / (2 * RINK.halfL); // 0 = oma pääty, 1 = vastustajan pääty
+  b.owner = null; b.curve = 0; b.lob = false; b.last = p.team; b.kind = 'shot'; b.z = clamp(b.z, 0.08, 1.1);
+  // Kaukaa ja terävästä kulmasta on vaikeampi osua
+  const place = 1 + Math.max(0, Math.hypot(gy - b.y, b.x) - 9) * 0.04 + Math.max(0, Math.atan2(Math.abs(b.x), Math.abs(gy - b.y)) - 0.8) * 0.6;
+  const err = () => (random(w) + random(w) - 1) * m.error * spread * place * (1 + m.tired * tiredness(p)) * (1 + MISFIT.aim * misfit(p)) * (p.team === 'away' ? levelOf(w).aim : 1);
+  // Noin neljäsosan mittarilla veto menee alas: alakulmaan, jalkojen välistä tai kolmasosan korkeudelle
+  const third = GOAL.height / 3, low = !direct && power < SHOT.low;
+  const height = low ? (random(w) < 0.65 ? 0.08 : third) : direct ? 0.1 + random(w) * 1.1 : 0.1 + power;
+  let dir = aim, dist = 9;
+  const tz = height + err() * (low ? 0.6 : 1.6);
+  // Maaliin päin laukaistessa sivuohjaus valitsee kulman. Suoraan syötöstä tähdätään aina maaliin.
+  if (direct || Math.abs(angleDiff(aim, toGoal)) < 2.6) {
+    const tx = clamp(input.x, -1, 1) * 0.85 + err() * 2.1;
+    dir = Math.atan2(gy - b.y, tx - b.x);
+    dist = Math.hypot(gy - b.y, tx - b.x);
+  }
+  // Arpa luetaan siemenestä sitä kuluttamatta: alkuperäisillä vedoilla peli pysyy ennallaan
+  b.fast = w.shotSpeed; b.fire = b.fast > 1 && speed >= QUICK.fire && (w.seed % 1000) / 1000 < QUICK.chance;
+  const T = dist / speed;
+  b.vx = Math.cos(dir) * speed; b.vy = Math.sin(dir) * speed;
+  b.vz = clamp((Math.max(0.05, tz) - b.z + (TUNE.gravity * T * T) / 2) / T, -5, 7);
+  // Kiertolaukaus: ranneveto sivuttaisjuoksusta kaartuu kohti kulmaa
+  const run = Math.hypot(p.vx, p.vy), across = -p.vx * Math.sin(dir) + p.vy * Math.cos(dir);
+  if (!direct && move === 'wrist' && run > 3 && Math.abs(across) > run * 0.6) {
+    b.curve = -Math.sign(across) * 11;
+    const lead = (-b.curve * T) / 2;
+    b.vx += -Math.sin(dir) * lead; b.vy += Math.cos(dir) * lead;
+  }
+  if (direct) {
+    // Maalivahti ehtii joskus ennakoida suoran laukauksen
+    const k = w.players.find((q) => q.role === 'G' && q.team !== p.team)!;
+    if (random(w) < KEEPER.anticipate) k.react = KEEPER.reaction;
+  }
+  p.swing = { move, t: 0, dir };
+}
+
+function control(w: World, team: Team, input: Input) {
+  const c = padOf(w, team)!;
+  if (input.change && !c.prev.change) askChange(w, team);
+  if (w.players[c.controlled].down > 0 || w.players[c.controlled].out) switchPlayer(w, w.players[c.controlled]);
+  // Vaihtoon juokseva kulkee itse: ohjaus siirtyy ensimmäiselle kentällä jatkavalle
+  if (w.players[c.controlled].changing && w.ball.owner !== c.controlled && w.passTarget !== c.controlled
+    && w.players.some((p) => p.team === team && p.role !== 'G' && !p.changing)) switchPlayer(w, w.players[c.controlled]);
+  const me = w.players[c.controlled], owns = w.ball.owner === c.controlled;
+  const pressed = (m: Button) => !!input[m] && !c.prev[m];
+  const incoming = w.passTarget === c.controlled && w.ball.owner === null;
+  if (w.restart) { controlRestart(w, c, me, input); return; }
+  if (keeperHolds(w, team)) { controlKeeper(w, c, input); return; }
+  if (!owns) { me.charge = null; c.hold = null; c.spin = null; } else { c.guard = null; c.kneel = null; }
+  const won = c.tackleTap;
+  if (won && (won.got === null ? w.time - won.at > TACKLE_LOCK.chase : !owns)) c.tackleTap = null;
+  else if (won && owns && won.got === null) { won.got = w.time; won.until = w.time + TACKLE_LOCK.first; }
+  const ownHalf = me.y * goalDir(me.team) < 0;
+  if (c.ready && (!owns || c.ready.slot !== c.controlled || w.time - c.ready.at > ONETIMER.window)) c.ready = null;
+  if (owns) {
+    c.volley = null;
+    if (c.ready && pressed('shoot')) {
+      const from = c.ready.from; c.ready = null;
+      directShot(w, me, from, true, input); c.prev = { ...input }; return;
+    }
+    if (c.ready && (pressed('passLow') || pressed('passHigh') || (input.deke && !c.prev.deke))) c.ready = null;
+    if (holdPass(w, c, me, input)) { c.prev = { ...input }; return; }
+    // Ladattu veto perutaan syöttämällä tai harhauttamalla
+    const feint = me.charge !== null && !!input.deke && !c.prev.deke;
+    if (feint || (me.charge && (pressed('passLow') || pressed('passHigh')))) me.charge = null;
+    if (!me.charge && !me.swing && !feint) {
+      const move = pressed('passLow') ? 'passLow' : pressed('passHigh') ? 'passHigh' : null;
+      if (move) c.hold = { move, t: 0, aim: { x: input.x, y: input.y } };
+      else if (pressed('shoot') && ownHalf && c.tackleTap?.got != null && w.time < c.tackleTap.until)
+        c.tackleTap.until = Math.max(c.tackleTap.until, Math.min(w.time + TACKLE_LOCK.tap, c.tackleTap.got + TACKLE_LOCK.max));
+      else if (pressed('shoot')) { me.charge = { move: chargeMove(me), t: 0 }; me.deke = null; c.hold = null; }
+    }
+    // Harhautus katkaisee myös laukauksen latauksen, eli käy laukausharhautuksesta
+    // Napautus on spin-o-rama, pohjassa pitäen kärkiveivi
+    // Riistoa naputtaneen painallukset eivät heti riiston jälkeen aloita harhautusta
+    const tap = c.stealTap, locked = tap !== null && w.time < tap.until;
+    if (input.deke && !c.prev.deke) {
+      if (locked && !feint) tap.until = Math.max(tap.until, Math.min(w.time + STEAL_LOCK.tap, tap.at + STEAL_LOCK.max));
+      else if (!me.deke && me.dekeWait <= 0) c.spin = 0;
+    }
+    if (c.spin !== null && w.ball.owner === c.controlled) {
+      const long = (c.spin += DT) >= PASS.tap;
+      if (long || !input.deke) { startDeke(w, me, long ? 'tip' : 'spin'); c.spin = null; c.hold = null; }
+    }
+  } else {
+    // Vastustajalla on pallo tai sen syöttö on matkalla: S on riisto, ei laukaus
+    const foeBall = w.ball.owner !== null ? w.players[w.ball.owner].team !== me.team : w.ball.kind === 'pass' && w.ball.last !== me.team;
+    // Palloton: napin painallus muistetaan ja tehdään heti kosketuksesta
+    if (c.volley && !input[c.volley.move] && (c.volley.t -= DT) <= 0) c.volley = null;
+    for (const move of ['passHigh', 'passLow', 'shoot'] as Button[])
+      if (pressed(move) && (incoming || (!foeBall && move === 'shoot' && !(ownHalf && c.tackleTap)))) // irronneeseen palloon ei myöskään jää laukausta odottamaan
+        c.volley = { move, t: incoming ? 1.8 : 0.35, aim: { x: 0, y: 0 } };
+    // Suunnan voi antaa ennen palloa: viimeisin nuoli jää voimaan
+    if (c.volley && Math.hypot(input.x, input.y) > 0.15) c.volley.aim = { x: input.x, y: input.y };
+    if (!incoming) controlGuard(w, c, input);
+    if (input.deke && !c.prev.deke && !incoming) c.stealTap = { at: w.time, until: w.time + STEAL_LOCK.first };
+    if (foeBall && pressed('shoot')) { c.tackleTap = { at: w.time, got: null, until: 0 }; if (c.volley?.move === 'shoot') c.volley = null; startTackle(w, me, 'hard'); }
+    else if (input.sprint) sprintTackle(w, me);
+    controlBlock(w, c, me, input, foeBall);
+  }
+  if (me.charge) {
+    // Liian pitkään pohjassa: veto lähtee itsestään
+    if (input.shoot && me.charge.t < MOVES[me.charge.move].limit) me.charge.t += DT;
+    else shootCharged(w, me, input);
+  }
+  c.prev = { ...input };
+}
+
+/** A tai Q pohjassa: painallus kerää voimaa ja syöttö lähtee, kun nappi nousee. */
+function holdPass(w: World, c: Pad, me: Player, input: Input): boolean {
+  const h = c.hold;
+  if (!h) return false;
+  // Nuoli saa nousta samalla hetkellä kuin nappi: viimeisin suunta jää voimaan
+  if (Math.hypot(input.x, input.y) > 0.15) h.aim = { x: input.x, y: input.y };
+  if (input[h.move]) { h.t += DT; return false; }
+  c.hold = null;
+  pass(w, me, h.move, h.aim, h.t);
+  return true;
+}
+
+/** A pallottomana: heti parempaan pelaajaan, napautus seuraavaan, pohjassa pitäen vartiointi. */
+function controlGuard(w: World, c: Pad, input: Input) {
+  const me = w.players[c.controlled];
+  if (input.passLow && !c.prev.passLow) {
+    const next = nextPlayer(w, me), better = next !== null && defenderScore(w, me) > defenderScore(w, w.players[next]) + 1.5;
+    if (better) { switchPlayer(w, me); c.switched += SWITCH.manual; }
+    c.guard = { t: 0, done: better };
+  } else if (c.guard) {
+    if (input.passLow) c.guard.t += DT;
+    else {
+      if (c.guard.t < PASS.tap && !c.guard.done) { switchPlayer(w, me); c.switched += SWITCH.manual; } // oma valinta pitää hetken
+      c.guard = null;
+    }
+  }
+}
+
+/** Vaihda itsestään, jos joku muu on selvästi paremmin pallollisen, syötön tai irtopallon luona. */
+function autoSwitch(w: World, c: Pad) {
+  const b = w.ball, o = b.owner === null ? null : w.players[b.owner], me = w.players[c.controlled];
+  if (!w.ai || w.passTarget === c.controlled || w.time - c.switched < SWITCH.wait) return;
+  if (o ? o.team === me.team || o.role === 'G' : b.kind === 'pass' && b.last === me.team) return;
+  if (me.tackle || me.swing || me.block || me.cut > 0) return; // kesken olevaa riistoa ei keskeytetä
+  const at = threatPoint(w, me.team), far = Math.hypot(me.x - at.x, me.y - at.y);
+  if (far < (c.guard && c.guard.t >= PASS.tap ? SWITCH.guardFar : SWITCH.far)) return;
+  const next = nextPlayer(w, me);
+  if (next !== null && defenderScore(w, w.players[next]) < defenderScore(w, me) - SWITCH.gain) switchPlayer(w, me);
+}
+
+/** Kohta, johon pitää ehtiä: pallollinen, vastustajan syötön vastaanottaja tai vapaa pallo hetken päästä. */
+function threatPoint(w: World, team: Team): { x: number; y: number } {
+  const b = w.ball;
+  if (b.owner !== null) return w.players[b.owner];
+  if (b.last !== team && b.kind === 'pass' && w.passTarget !== null) return w.players[w.passTarget];
+  return { x: clamp(b.x + b.vx * 0.3, -9.5, 9.5), y: clamp(b.y + b.vy * 0.3, -19.5, 19.5) };
+}
+
+/** Spurtti päin pallollista on olkapäätaklaus. Suoraan selkään ei taklata itsestään, koska siitä tulisi rike. */
+function sprintTackle(w: World, p: Player) {
+  const o = w.ball.owner === null ? null : w.players[w.ball.owner];
+  if (!o || o.team === p.team || o.role === 'G' || p.swing || p.cut > 0) return;
+  const dx = o.x - p.x, dy = o.y - p.y, v = Math.hypot(p.vx, p.vy);
+  if (Math.hypot(dx, dy) > SHOULDER.near || v < SHOULDER.speed || sideOf(o, p) > SHOULDER.back) return;
+  if (Math.abs(angleDiff(Math.atan2(dy, dx), Math.atan2(p.vy, p.vx))) < SHOULDER.cone) startTackle(w, p, 'shoulder');
+}
+
+/** S pallottomana: lähellä riisto, syötön aikana katko, laukauksen tiellä tai pohjassa pitäen polviasento. */
+function controlBlock(w: World, c: Pad, me: Player, input: Input, foeBall: boolean) {
+  const b = w.ball, o = b.owner === null ? null : w.players[b.owner];
+  const shot = b.owner === null && b.kind === 'shot' && b.last !== me.team;
+  const far = Math.hypot(b.x - me.x, b.y - me.y) > levelOf(w).reach, shooter = foeBall && o !== null && o.role !== 'G';
+  if (!input.deke) { c.kneel = null; return; }
+  if (!c.prev.deke) {
+    c.kneel = 0;
+    if (shot || (shooter && o.charge && far)) startBlock(w, me, true);
+    else if (foeBall) poke(w, me, levelOf(w).steal);
+  } else if (c.kneel !== null && (c.kneel += DT) > BLOCK.hold && far && (shot || shooter)) startBlock(w, me, true);
+}
+
+function startBlock(w: World, p: Player, hold: boolean) {
+  if (w.restart || p.block || p.tackle || p.stun > 0 || p.down > 0) return;
+  p.block = { t: 0, hold }; p.swing = null; p.cut = 0;
+  p.facing = Math.atan2(w.ball.y - p.y, w.ball.x - p.x);
+  const c = seat(w, p.team);
+  if (hold && c) c.kneel = null; // uusi polviasento vaatii uuden painalluksen
+}
+
+/**
+ * Ketkä saavat nyt vaihtaa. Vapaalyönnissä koko kentällinen (all). Hyökkäysalueella puolustaja kerrallaan ja
+ * hyökkääjä kerrallaan, kun pallo on puolustajalla. Oman maalin takana puolustajan pallo päästää kaikki hyökkääjät.
+ */
+function changeGroup(w: World, team: Team): { slots: number[]; all: boolean } | null {
+  const b = w.ball, r = w.restart, first = team === 'home' ? 0 : 6;
+  if (w.draw || w.goalTimer > 0) return null;
+  if (r?.kind === 'free') return { slots: SKATERS, all: true };
+  const at = b.owner ?? (r && r.team === team ? r.taker : null), holder = at === null ? null : w.players[at];
+  if (holder ? holder.team !== team : b.kind !== 'pass' || b.last !== team) return null;
+  const y = b.y * goalDir(team), back = holder !== null && isBack(ROLES.indexOf(holder.role));
+  if (back && y < -GOAL.line) return { slots: [0, 1, 2], all: true };
+  const slots = [...(y > AUTO.zone ? [3, 4] : []), ...(back ? [0, 1, 2] : [])].filter((i) => first + i !== at);
+  return slots.length ? { slots, all: false } : null;
+}
+const changingNow = (w: World, team: Team) => w.players.some((p) => p.team === team && p.changing);
+
+/** Vaihtonappi: vapaalyönnissä koko kentällinen, muuten yksi kerrallaan. Tilanteeseen sopivista väsynein, muulloin koko kentällisen väsynein. */
+function askChange(w: World, team: Team) {
+  const g = changeGroup(w, team), first = team === 'home' ? 0 : 6;
+  if (g?.all) { if (g.slots.length === 5 || !changingNow(w, team)) callChange(w, team, g.slots); return; }
+  if (changingNow(w, team)) return;
+  callChange(w, team, g?.slots ?? SKATERS.filter((i) => first + i !== w.ball.owner), Infinity, -Infinity, 1);
+}
+
+/** Itsestään tapahtuvat vaihdot samoilla säännöillä, kun joku on väsynyt. */
+function autoChanges(w: World, team: Team) {
+  const first = team === 'home' ? 0 : 6, line = w.players.slice(first, first + 5), g = changeGroup(w, team), o = w.ball.owner;
+  if (w.draw || w.restart || (o !== null && w.players[o].team !== team) || w.ball.y * goalDir(team) < AUTO.zone) w.pair[team] = false;
+  if (!g || (w.restart && w.restart.stage !== 'setup')) return;
+  if (g.all) {
+    if (g.slots.length < 5 && line.some((p, i) => p.changing && isBack(i))) return;
+    if (g.slots.some((i) => !line[i].out && line[i].energy < AUTO.tired)) callChange(w, team, g.slots, AUTO.rest, AUTO.gain);
+    return;
+  }
+  if (changingNow(w, team)) return;
+  // Pallo pysyi puolustajan vaihdon jälkeen omilla: toinenkin puolustaja vaihtaa
+  if (w.pair[team] && callChange(w, team, g.slots.filter(isBack), AUTO.rest, AUTO.gain, 1)) return;
+  if (callChange(w, team, g.slots, AUTO.tired, AUTO.gain, 1) && line.some((p, i) => p.changing && isBack(i))) w.pair[team] = true;
+}
+
+function stepBench(w: World) {
+  for (const team of ['home', 'away'] as Team[]) for (const p of w.bench[team]) p.energy = Math.min(1, p.energy + ENERGY.bench * DT);
+  if (w.ai) for (const team of ['away', 'home'] as Team[]) if (padOf(w, team)?.autoLines ?? true) autoChanges(w, team);
+  w.players.forEach((p, i) => {
+    const door = p.team === 'home' ? BENCH_DOOR.y : -BENCH_DOOR.y;
+    if (p.changing && p.down <= 0 && w.ball.owner !== i && Math.hypot(p.x - BENCH_DOOR.x, p.y - door) < 1.3) swapWithBench(w, i);
+  });
+}
+
+const tiredness = (p: Player) => 1 - Math.min(1, p.energy / ENERGY.fresh);
+const nearBoards = (p: Player) => rinkDistance(p.x, p.y) > -1.4;
+/** Kulma pallollisen katseen ja puolustajan suunnan välillä: 0 = edessä, PI = takana. */
+const sideOf = (o: Player, p: Player) => Math.abs(angleDiff(Math.atan2(p.y - o.y, p.x - o.x), o.facing));
+
+/** S: riisto lavasta, tai syötönkatko kun pallollinen ei ole lähellä. */
+function poke(w: World, p: Player, chance: number) {
+  if (w.restart || p.pokeWait > 0 || p.stun > 0 || p.down > 0 || p.tackle || p.block) return;
+  const b = w.ball, o = b.owner === null ? null : w.players[b.owner];
+  if (o && (o.team === p.team || o.role === 'G')) return;
+  const toBall = Math.atan2(b.y - p.y, b.x - p.x), d = Math.hypot(b.x - p.x, b.y - p.y);
+  p.pokeWait = POKE.wait;
+  p.swing = { move: 'poke', t: 0, dir: toBall };
+  if (!o || d > 3) { p.cut = POKE.cutTime; return; }
+  if (o.deke) chance *= 0.2;
+  if (o.charge?.move === 'slap') chance *= 1.35;
+  const behind = sideOf(o, p) > 2, mine = isHuman(w, p), lv = levelOf(w); // takaa pallo on vartalon suojassa
+  if (behind) chance *= mine ? POKE.behind + (1 - POKE.behind) * 0.35 : POKE.behind;
+  chance *= (1 - 0.3 * tiredness(p) + 0.2 * tiredness(o)) * (1 - MISFIT.steal * misfit(p));
+  if (d > (mine ? lv.reach : POKE.reach) || random(w) > chance) { p.stun = mine ? POKE.stun * 0.7 : POKE.stun; judge(w, p, o, behind ? FOUL.poke.behind : FOUL.poke.front, FOUL.poke.penalty); return; }
+  w.event = { type: 'steal', team: p.team, time: w.time };
+  const tripped = random(w) < POKE.fall * (behind ? 3 : 1) * (1 + tiredness(o));
+  strip(w, o);
+  if (tripped) fall(w, o);
+  if (random(w) < (mine ? 0.75 : 0.55)) take(w, w.players.indexOf(p));
+  else {
+    knock(w, p.team, toBall + (random(w) - 0.5) * 2.4, 7);
+    // Joskus pallo ponnahtaa ilmaan, laidan lähellä herkemmin yli asti
+    if (random(w) < OVER.poke * (nearBoards(o) ? 2 : 1)) { w.ball.vz = 5 + random(w) * 1.5; w.ball.vx *= 1.3; w.ball.vy *= 1.3; }
+  }
+  judge(w, p, o, tripped ? FOUL.poke.trip : behind ? FOUL.poke.behind : 0, FOUL.poke.penalty);
+}
+
+/** Pallollinen menettää pallon. */
+function strip(w: World, o: Player) {
+  o.charge = null; o.deke = null; o.block = null; o.noTouch = 0.6; o.stun = Math.max(o.stun, 0.35);
+  if (w.ball.owner !== null && w.players[w.ball.owner] === o) w.ball.owner = null;
+}
+
+function knock(w: World, last: Team, dir: number, speed: number) {
+  const b = w.ball;
+  b.owner = null; b.last = last; b.direct = false;
+  deflect(w);
+  b.vx = Math.cos(dir) * speed; b.vy = Math.sin(dir) * speed;
+}
+
+/** Vastustajan syöttö menee läheltä katkoa yrittävää: puhdas katko, kimmoke tai huti. */
+function tryCut(w: World) {
+  const b = w.ball;
+  if (b.owner !== null || b.kind !== 'pass' || b.z > 1.1) return;
+  for (const [i, p] of w.players.entries()) {
+    if (p.cut <= 0 || p.team === b.last || Math.hypot(b.x - p.x, b.y - p.y) > POKE.cutReach) continue;
+    p.cut = 0;
+    if (random(w) > (isHuman(w, p) ? levelOf(w).cut : p.team === 'away' ? POKE.cut * Math.sqrt(levelOf(w).act) : POKE.cut) * (1 - 0.35 * tiredness(p)) * (1 - (1 - CRISP.cut) * b.crisp)) { p.stun = 0.25; p.noTouch = 0.35; continue; } // pallo livahtaa ohi
+    w.event = { type: 'cut', team: p.team, time: w.time };
+    if (random(w) < POKE.cutClean) take(w, i);
+    else {
+      const v = Math.hypot(b.vx, b.vy);
+      knock(w, p.team, Math.atan2(b.vy, b.vx) + (random(w) < 0.5 ? -1 : 1) * (0.7 + random(w) * 1.2), v * 0.55);
+      b.vz = random(w) * 6.5; b.z = Math.max(b.z, 0.05);
+    }
+    return;
+  }
+}
+
+/** W: syöksy kohti pallollista tai lähintä vastustajaa. */
+export function startTackle(w: World, p: Player, type: Tackle) {
+  if (w.restart || p.tackle || p.block || p.tackleWait > 0 || p.stun > 0 || p.down > 0) return;
+  const t = TACKLE[type], owner = w.ball.owner;
+  let target: number | null = null, best = t.range;
+  w.players.forEach((q, i) => {
+    if (q.team === p.team || q.role === 'G' || q.down > 0 || q.out) return;
+    const d = Math.hypot(q.x - p.x, q.y - p.y) - (i === owner ? 0.8 : 0); // pallollinen ensin
+    if (d < best) { best = d; target = i; }
+  });
+  p.tackle = { type, t: 0, dir: p.facing, target };
+  p.tackleWait = t.wait; p.swing = null; p.cut = 0;
+  p.energy = Math.max(0, p.energy - t.energy);
+  aimTackle(w, p, 1);
+}
+
+function aimTackle(w: World, p: Player, rate: number) {
+  const k = p.tackle!;
+  if (k.target === null) return;
+  const o = w.players[k.target], lead = 0.12;
+  k.dir += angleDiff(Math.atan2(o.y + o.vy * lead - p.y, o.x + o.vx * lead - p.x), k.dir) * rate;
+}
+
+function stepTackles(w: World) {
+  const first = w.guest && Math.round(w.time / DT) % 2 ? 6 : 0;
+  for (let n = 0; n < 12; n++) {
+    const p = w.players[(n + first) % 12], k = p.tackle;
+    if (!k) continue;
+    const t = TACKLE[k.type];
+    k.t += DT;
+    aimTackle(w, p, 0.12);
+    const o = k.target === null ? null : w.players[k.target];
+    if (o && o.down <= 0 && Math.hypot(o.x - p.x, o.y - p.y) < 1.1) { p.tackle = null; hit(w, p, o, k.type, k.dir); }
+    else if (k.t > t.time) {
+      p.tackle = null; p.stun = t.miss; // huti
+      if (random(w) < t.self) fall(w, p);
+    }
+  }
+}
+
+function hit(w: World, p: Player, o: Player, type: Tackle, dir: number) {
+  const t = TACKLE[type], a = sideOf(o, p), beside = a > 0.7 && a < 2.3;
+  const had = w.ball.owner !== null && w.players[w.ball.owner] === o;
+  const speed = Math.hypot(p.vx - o.vx, p.vy - o.vy);
+  const shoulder = type === 'shoulder', mine = isHuman(w, p);
+  let win = (beside ? t.win : t.wrongWin) * (1 - 0.3 * tiredness(p) + 0.25 * tiredness(o)) * (1 - MISFIT.tackle * misfit(p));
+  let down = (beside ? t.fall : t.wrongFall) * (0.75 + speed / 24) * (1 + 0.5 * tiredness(o)) * (nearBoards(o) ? 1.25 : 1);
+  if (mine) win = Math.min(0.95, win * (shoulder ? SHOULDER.boost : 1) * levelOf(w).win);
+  if (o.deke) { win *= 0.45; down *= 0.45; }
+  o.block = null; o.vx += Math.cos(dir) * t.push; o.vy += Math.sin(dir) * t.push;
+  p.vx *= 0.3; p.vy *= 0.3;
+  if (random(w) < win) {
+    strip(w, o);
+    if (had && shoulder && random(w) < (mine ? SHOULDER.clean : SHOULDER.aiClean)) take(w, w.players.indexOf(p));
+    else if (had) {
+      knock(w, p.team, dir + (random(w) - 0.5) * 1.6, 4 + random(w) * 4);
+      if (shoulder) p.noTouch = Math.max(p.noTouch, 0.4); // irronnut pallo pitää hakea
+      if (shoulder && random(w) < SHOULDER.pop) { // pallo pomppii, laidan lähellä joskus yli
+        w.ball.vz = 3 + random(w) * 3; w.ball.vx *= 1.3; w.ball.vy *= 1.3;
+      }
+    }
+    if (random(w) < down / win) fall(w, o);
+    w.event = { type: 'tackle', team: p.team, time: w.time };
+  } else {
+    p.stun = t.miss * 0.8;
+    if (random(w) < t.self) fall(w, p);
+  }
+  if (!w.ai) return;
+  const f = FOUL[type], hurt = o.down > 0 && w.bench[o.team].some((q) => !q.hurt)
+    && random(w) < INJURY[type] * (1 + tiredness(o)) * (nearBoards(o) ? 1.6 : 1);
+  // Pelkkä tönäisy vihelletään harvemmin kuin kaato
+  judge(w, p, o, ((beside ? f.beside : a > 1.5 ? f.behind : f.front) + (had ? 0 : FOUL.offBall)) * (type === 'hard' && o.down <= 0 ? FOUL.shove : 1), f.penalty, hurt);
+}
+
+// ---------- Rikkeet, jäähyt ja loukkaantumiset ----------
+/** Tuomari arvioi tilanteen. Rikkeestä vapaalyönti, pahasta myös jäähy. */
+function judge(w: World, p: Player, o: Player, chance: number, severity: number, hurt = false) {
+  if (!w.ai || w.restart) return;
+  chance *= (1 + FOUL.tired * tiredness(p) + (nearBoards(o) ? FOUL.boards : 0)) * (isHuman(w, p) ? levelOf(w).foul : 1);
+  const foul = random(w) < chance;
+  if (!foul && !hurt) return;
+  // Osa pelaajan rikkeistä tulkitaan puhtaaksi riistoksi
+  if (foul && !hurt && isHuman(w, p) && o.down <= 0 && w.ball.owner === w.players.indexOf(o) && random(w) < PENALTY.clean) {
+    strip(w, o); p.stun = 0; take(w, w.players.indexOf(p));
+    w.event = { type: 'steal', team: p.team, time: w.time };
+    return;
+  }
+  // Maalipaikan estäminen tuo jäähyn herkemmin
+  if (Math.hypot(o.x, o.y + goalDir(p.team) * GOAL.line) < 9) severity += FOUL.chance;
+  if (padOf(w, p.team)) severity *= PENALTY.mine;
+  const penalty = foul && random(w) < severity && w.penalties.filter((k) => k.team === p.team).length < PENALTY.most;
+  w.event = foul ? { type: penalty ? 'penalty' : 'foul', team: p.team, time: w.time, who: p.number }
+    : { type: 'injury', team: o.team, time: w.time, who: o.number };
+  if (penalty) sendOff(w, p);
+  if (hurt) o.down = 9; // makaa, kunnes tuuraaja tulee
+  startRestart(w, o.team, o.x, o.y, null, 'free', hurt ? w.players.indexOf(o) : null);
+}
+
+function sendOff(w: World, p: Player) {
+  const slot = w.players.indexOf(p);
+  Object.assign(p, { out: true, changing: false, next: null, down: 0, stun: 0, charge: null, deke: null, tackle: null, block: null, swing: null, cut: 0, vx: 0, vy: 0 });
+  w.penalties.push({ team: p.team, slot, left: w.rules.penalty });
+  statOf(w, p.team, p.number).penalties++;
+  if (seat(w, p.team)?.controlled === slot) switchPlayer(w, p);
+}
+
+/** Jäähyllä oleva juoksee laidan yli kentän toiselle puolelle ja istuu omalle jäähypenkilleen. */
+function stepBoxes(w: World) {
+  const count = { home: 0, away: 0 };
+  for (const k of w.penalties) {
+    const p = w.players[k.slot], y = (PENALTY.y + PENALTY.gap * count[k.team]++) * (k.team === 'home' ? 1 : -1);
+    if (p.x < 9.4 && Math.abs(p.y - y) > 0.4) walkTo(p, { x: 9.2, y }, PENALTY.run);
+    else if (walkTo(p, { x: PENALTY.x, y }, PENALTY.run)) p.facing = Math.PI;
+  }
+}
+/** Istuu jo jäähypenkillä. */
+export const seated = (p: Player) => p.out && Math.abs(p.x) === PENALTY.x && p.vx === 0 && p.vy === 0;
+
+function endPenalty(w: World, k: Penalty) {
+  w.penalties = w.penalties.filter((q) => q !== k);
+  Object.assign(w.players[k.slot], { out: false, x: 9.2, y: clamp(w.players[k.slot].y, -PENALTY.y - 2, PENALTY.y + 2), vx: 0, vy: 0, noTouch: 0.2 });
+}
+
+/** Loukkaantunut jää penkille erän loppuun ja tuuraaja juoksee kentälle. */
+function replaceHurt(w: World, i: number) {
+  const p = w.players[i], bench = w.bench[p.team], own = i % 6;
+  const others = new Set(w.players.filter((q) => q !== p && q.team === p.team && q.next !== null).map((q) => q.next!));
+  const fresh = substitute(w, p.team, own, others) ?? substitute(w, p.team, own, new Set())!, j = bench.indexOf(fresh);
+  bench[j] = { ...identity(p), hurt: true };
+  Object.assign(p, fresh, { changing: false, next: null, down: 0, stun: 0, vx: 0, vy: 0, x: BENCH_DOOR.x, y: BENCH_DOOR.y * -goalDir(p.team) });
+}
+
+/** Tuomari kulkee pelin mukana pallon sivulla. Ei osu palloon eikä pelaajiin. */
+function stepRef(w: World) {
+  const r = w.ref, b = w.ball;
+  if (b.x * r.side > 2.5) r.side = -r.side as 1 | -1; // aina pallon tyhjemmällä puolella
+  const at = w.draw ? { x: 2.6, y: 0 } : { x: clamp(b.x + r.side * (w.restart ? 4 : 6), -8.8, 8.8), y: clamp(b.y * 0.9, -15, 15) };
+  if (w.restart?.block.length) at.y = clamp(b.y - goalDir(w.restart.team) * 3.5, -15, 15); // kuvion takana, pois syöttölinjoilta
+  const dx = at.x - r.x, dy = at.y - r.y, d = Math.hypot(dx, dy), v = d < 0.6 ? 0 : Math.min(6.2, d * 1.6);
+  const tx = d ? (dx / d) * v : 0, ty = d ? (dy / d) * v : 0;
+  r.vx += (tx - r.vx) * 0.12; r.vy += (ty - r.vy) * 0.12;
+  r.x += r.vx * DT; r.y += r.vy * DT;
+  const speed = Math.hypot(r.vx, r.vy);
+  r.facing += clamp(angleDiff(speed > 1 ? Math.atan2(r.vy, r.vx) : Math.atan2(b.y - r.y, b.x - r.x), r.facing), -0.15, 0.15);
+  r.stride = (r.stride + (speed * DT * Math.PI * 2) / 3.1) % (Math.PI * 2);
+}
+
+/** Kaatuminen: pelaaja liukuu hetken ja nousee ylös. */
+function fall(w: World, p: Player) {
+  const i = w.players.indexOf(p);
+  p.down = FALL.min + random(w) * (FALL.max - FALL.min) + 0.4 * tiredness(p); p.fell = w.seed % 15;
+  p.charge = null; p.deke = null; p.swing = null; p.tackle = null; p.block = null; p.cut = 0;
+  p.noTouch = p.down + 0.1; p.stun = 0;
+  if (w.ball.owner === i) { w.ball.owner = null; w.ball.kind = 'loose'; }
+  if (w.passTarget === i) { w.passTarget = null; w.passPoint = null; }
+  if (isHuman(w, p)) switchPlayer(w, p);
+}
+
+/** Pallo pelaajan haltuun. */
+/** Pelaajan tilastorivi, luodaan tarvittaessa. */
+const statOf = (w: World, team: Team, number: number): Stat => (w.stats[team][number] ??= emptyStat());
+/** Pallo tuli pelaajalle: vastustajan syöttöketju katkeaa ja oma jatkuu. */
+function touch(w: World, p: Player) {
+  const mine = w.chain[p.team];
+  w.chain[p.team === 'home' ? 'away' : 'home'] = [];
+  if (mine.at(-1) !== p.number) w.chain[p.team] = [...mine, p.number].slice(-3);
+  w.ball.shot = null;
+}
+function countShot(w: World, team: Team, number: number) { w.onGoal[team]++; statOf(w, team, number).shots++; }
+/** Maali: tekijä, syöttäjä ja laukaus kohti maalia, ellei sitä jo laskettu torjuntana. */
+function countGoal(w: World, team: Team) {
+  const shot = w.ball.shot?.team === team ? w.ball.shot : null, by = shot?.number ?? (w.scorer === null ? null : w.players[w.scorer].number);
+  if (by === null) return;
+  const assist = w.chain[team].filter((n) => n !== by).at(-1) ?? null;
+  if (!shot?.counted) countShot(w, team, by);
+  statOf(w, team, by).goals++;
+  if (assist !== null) statOf(w, team, assist).assists++;
+  w.goal = { team, by, assist };
+}
+function take(w: World, i: number) {
+  const b = w.ball, p = w.players[i];
+  touch(w, p);
+  b.owner = i; b.curve = 0; b.lob = false; b.rim = 0; b.bank = 0; b.last = p.team; b.direct = false; w.touched[p.team] = i;
+  p.ai.held = 0; p.ai.think = 0.12; p.ai.stop = 0; p.block = null;
+  w.passTarget = null; w.passPoint = null;
+  const c = seat(w, p.team), foe = padOf(w, other(p.team));
+  if (c) c.controlled = i;
+  if (foe) {
+    // Vastustaja sai pallon: jos ohjattava on kaukana, ohjaus siirtyy lähimpään omaan
+    const me = w.players[foe.controlled];
+    if (Math.hypot(me.x - b.x, me.y - b.y) > 6) switchPlayer(w, me);
+  }
+}
+
+/** Tekoälyn komento: samat syötöt, laukaukset ja harhautukset kuin ihmisellä. */
+function obey(w: World, i: number) {
+  const p = w.players[i], c = aiCommand(w, i), aim = c.aim ?? c, energy = p.energy;
+  if (w.restart?.stage === 'ready' && w.restart.taker === i) aimHitIn(p, aim);
+  else {
+    // Tason ja vastustajan vahvuuden mukainen juoksuvauhti
+    const pace = p.team === 'away' && !w.autopilot && !w.guest ? levelOf(w).pace * (1 + (w.rival - 0.5) * 0.06) : 1;
+    movePlayer(p, pace === 1 ? c : { x: c.x * pace, y: c.y * pace, sprint: c.sprint });
+  }
+  if (w.restart) p.energy = Math.min(1, Math.max(energy, p.energy) + ENERGY.rest * DT); // katkolla ehtii hengähtää
+  if (p.charge) p.charge.t += DT;
+  if (c.act === 'block') startBlock(w, p, false);
+  if (c.act === 'poke') poke(w, p, p.team === 'away' ? levelOf(w).poke : Math.min(0.8, LEVELS.hard.poke * levelOf(w).mate));
+  else if (c.act === 'shoulder' || c.act === 'hard') startTackle(w, p, c.act);
+  if (w.ball.owner !== i) { p.charge = null; return; }
+  if (c.act === 'passLow' || c.act === 'passHigh') pass(w, p, c.act, aim, c.act === 'passHigh' ? 0.4 : 0); // tekoälyn ilmasyöttö on aina pitkä
+  else if (c.act === 'deke') startDeke(w, p, random(w) < 0.65 ? 'spin' : 'tip');
+  else if (c.act === 'shoot') p.charge = { move: chargeMove(p), t: 0 };
+  else if (p.charge && (c.act === 'release' || p.charge.t >= MOVES[p.charge.move].limit)) shootCharged(w, p, aim);
+}
+
+// ---------- Sisäänlyönti ----------
+export function startRestart(w: World, team: Team, x: number, y: number, fly: Restart['fly'], kind: Restart['kind'] = 'in', injured: number | null = null) {
+  if (!w.ai) team = 'home'; // harjoituksessa vastustaja ei lyö sisään
+  const side = Math.sign(x) || 1;
+  // Päädystä yli: kulmapiste. Muualta ylityskohta samalla etäisyydellä laidasta.
+  const spot = { x: side * HITIN.spotX, y: clamp(y, -GOAL.line, GOAL.line) };
+  if (kind === 'free' && Math.abs(y) < GOAL.line) {
+    // Vapaalyönti rikepaikalta, ei kuitenkaan aivan maalin edestä
+    spot.x = clamp(x, -HITIN.spotX, HITIN.spotX);
+    const gy = Math.sign(y) * GOAL.line, d = Math.hypot(spot.x, y - gy) || 1e-6;
+    if (d < 7) { spot.x *= 7 / d; spot.y = gy + ((y - gy) * 7) / d; } // muuri mahtuu pallon ja maalin väliin
+  }
+  let taker = 0, best = 1e9;
+  w.players.forEach((p, i) => {
+    p.charge = null; p.deke = null; p.tackle = null; p.block = null; p.cut = 0;
+    if (p.team !== team || p.role === 'G' || p.out || i === injured) return;
+    const d = Math.hypot(p.x - spot.x, p.y - spot.y) + p.down * 8;
+    if (d < best) { best = d; taker = i; }
+  });
+  w.restart = { kind, injured, team, ...spot, taker, stage: 'setup', t: 0, fly, spots: {}, wall: [], near: false, block: [], shooters: [], rover: null, roam: { x: 0, y: 0, a: random(w) * 6.28, corner: 0 } };
+  w.setPlay = null; w.chain = { home: [], away: [] }; w.ball.shot = null;
+  Object.assign(w.ball, { ...spot, z: 0, vx: 0, vy: 0, vz: 0, owner: null, kind: 'loose', last: team, curve: 0, lob: false, rim: 0, direct: false });
+  w.passTarget = null; w.passPoint = null; w.volley = null;
+  if (w.guest) w.guest.volley = null;
+  const c = seat(w, team);
+  if (c) c.controlled = taker;
+  if (w.ai && kind === 'free') planSetPlay(w, w.restart);
+}
+
+/** Sisäänlyöjä seisoo pallon ja laidan välissä, vapaalyöjä pallon takana. */
+export const takerSpot = (r: Restart) => (r.kind === 'free' ? { x: r.x, y: r.y - goalDir(r.team) * 1.1 } : { x: Math.sign(r.x) * 9.4, y: r.y });
+
+/** Hyökkäysalueen vapaalyönti: kahden pelaajan muuri, hyökkääjät vetopaikkoihin ja puolustajat kauempien syöttölinjojen viereen. */
+function planSetPlay(w: World, r: Restart) {
+  const m = -goalDir(r.team), sx = r.x, sy = r.y * m, g = Math.sign(sx) || 1; // hyökkäys kohti y = -GOAL.line
+  type Spot = { x: number; y: number };
+  const P = (x: number, y: number): Spot => ({ x: clamp(x, -SETPLAY.edge, SETPLAY.edge), y: clamp(y, -15.2, 14) * m });
+  const gl = Math.hypot(sx, GOAL.line + sy) || 1, ux = -sx / gl, uy = -(GOAL.line + sy) / gl; // pallosta maalille
+  /** Kohta pallosta maalin suuntaan (along) ja linjasta sivuun (side). */
+  const L = (along: number, side: number) => P(sx + ux * along - uy * side, sy + uy * along + ux * side);
+  const deep = Math.abs(sx) > 6.5 && sy < -9, own = sy > 0; // own = puolustuspään vapari
+  r.near = gl < SETPLAY.near || deep;
+
+  // Hyökkäys on leveä timantti: alimpana lyhyen syötön pelaaja lyöjän takaviistossa, kärjet kiinni laidoissa,
+  // yksi muurin vieressä tai maalilla. Puolustuspäästä kuvio on pidempi ja kärkipelaaja kiertää maalin edustaa.
+  const wide = Math.max(0, Math.abs(sx) - 2);
+  const diamond = deep
+    ? [P(g * 6.5, clamp(sy + 4.5, -12, -8)), P(g * 1.5, -8), P(-g * 4.5, -7.5), P(-g * 1.9, -13.8)]
+    : [P(sx - g * SETPLAY.short, sy + SETPLAY.drop),
+      P(-g * SETPLAY.edge, own ? sy - 6 : Math.max(sy - 2, -11.5)), P(g * SETPLAY.edge, own ? sy - 6 : Math.max(sy - 2 - 0.35 * wide, -12)),
+      r.near ? L(HITIN.clear + 0.2, g * 1.6) : P(-g * 1.6, -13.9)];
+
+  // Puolustus on kokonaan pallon ja maalin välissä: läheltä muuri ja kolmio, kauempaa noppavitonen
+  const big = own ? 0.6 + 0.4 * Math.min(1, sy / 4) : 0; // puolustuspään vaparissa noppa on isompi ja kauempana
+  const front = SETPLAY.front + 4 * big, back = Math.min(gl - 3, front + 6 + 2.5 * big), wideF = 2.3 + 1.7 * big, wideB = 1.8 + 1.7 * big;
+  let block = [L(front, -wideF), L(front, wideF), L(back, -wideB), L(back, wideB), L((front + back) / 2, 0)];
+  if (r.near) {
+    const goal = P(0, -GOAL.line), post = (x: number): Spot => ({ x, y: -GOAL.line * m });
+    // Syöttö- ja vetolinjat jäävät auki: siirrä puolustaja lähimpään vapaaseen kohtaan
+    const lanes = diamond.slice(0, 3).flatMap((q) => [[r, q, 1.5], [q, post(-0.9), 0.65], [q, post(0.9), 0.65], [q, post(0), 0.65]] as [Spot, Spot, number][]);
+    const gap = (q: Spot, a: Spot, b: Spot) => {
+      const dx = b.x - a.x, dy = b.y - a.y, t = clamp(((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      return Math.hypot(q.x - a.x - dx * t, q.y - a.y - dy * t);
+    };
+    const taken: Spot[] = [];
+    const open = (q: Spot) => {
+      for (const tight of [1, 0.75]) for (let d = 0; d < 3.5; d += 0.5) for (let k = 0; k < 12; k++) {
+        const at = { x: q.x + Math.cos(k * 0.5236) * d, y: q.y + Math.sin(k * 0.5236) * d };
+        if (at.y * m < sy - 0.5 + (deep ? 9 : 0) && at.y * m > -15.2 && Math.abs(at.x) < 9 && Math.hypot(at.x - r.x, at.y - r.y) > HITIN.clear + 0.5
+          && taken.every((o) => Math.hypot(o.x - at.x, o.y - at.y) > 1.4) && lanes.every(([a, b, min]) => gap(at, a, b) > min * tight)) { taken.push(at); return at; }
+      }
+      taken.push(q); return q;
+    };
+    const R = HITIN.clear + 0.1;
+    const wall = (k: number): Spot => ({ x: sx + ux * R - uy * k, y: (sy + uy * R + ux * k) * m }); // kulmasta myös maalilinjan taakse
+    block = [wall(-SETPLAY.gap), wall(SETPLAY.gap), open(P(-3, -12.8)), open(P(3, -12.8)), open({ x: goal.x, y: -13.4 * m })];
+  }
+
+  /** Jaa paikat niin, että yhteenlaskettu matka on lyhin. Vajaalla jäävät viimeiset paikat tyhjiksi. */
+  const human = (i: number) => isHuman(w, w.players[i]);
+  const assign = (team: Team, spots: Spot[], wall: number) => {
+    const men = w.players.map((_, i) => i).filter((i) => w.players[i].team === team && w.players[i].role !== 'G' && !w.players[i].out && i !== r.taker);
+    const n = Math.min(men.length, spots.length);
+    let best = 1e9, pick: number[] = [];
+    const go = (k: number, used: number[], cost: number) => {
+      if (cost >= best) return;
+      if (k === n) { best = cost; pick = [...used]; return; }
+      for (const i of men) if (!used.includes(i)) {
+        const q = w.players[i], d = Math.hypot(q.x - spots[k].x, q.y - spots[k].y);
+        go(k + 1, [...used, i], cost + d * d + (k < wall && human(i) ? 1e4 : 0)); // ihmistä ei panna muuriin
+      }
+    };
+    go(0, [], 0);
+    pick.forEach((i, k) => { r.spots[i] = spots[k]; });
+    return pick;
+  };
+  r.block = assign(r.team === 'home' ? 'away' : 'home', block, r.near ? 2 : 0);
+  if (r.near) r.wall = r.block.slice(0, 2).filter((i) => !human(i));
+  const men = assign(r.team, diamond, 0);
+  r.shooters = men.slice(0, 3);
+  if (own && men.length > 3) { r.rover = men[3]; r.roam.y = -SETPLAY_ROAM.y * m; delete r.spots[r.rover]; }
+}
+
+/** Syöttö lähti: muurista irtoaa lähempi pelaaja peittämään vastaanottajan vetoa. */
+/** Kiertävä kärki: soikio maalivahdin alueen edessä ja satunnaisia käyntejä kulmissa. */
+const SETPLAY_ROAM = { y: 12.4, rx: 3.6, ry: 1.9, turn: 1.3, corner: 0.4, cx: 7.8, cy: 15.4 };
+function stepRoam(w: World, r: Restart) {
+  if (r.rover === null) return;
+  const p = w.players[r.rover], k = r.roam, s = goalDir(r.team);
+  if (k.corner) { if (Math.hypot(p.x - k.x, p.y - k.y) < 1) k.corner = 0; }
+  else {
+    k.a += SETPLAY_ROAM.turn * DT;
+    if (p.y * s > 9 && random(w) < SETPLAY_ROAM.corner * DT) k.corner = random(w) < 0.5 ? -1 : 1;
+  }
+  k.x = k.corner ? k.corner * SETPLAY_ROAM.cx : Math.cos(k.a) * SETPLAY_ROAM.rx;
+  k.y = s * (k.corner ? SETPLAY_ROAM.cy : SETPLAY_ROAM.y + Math.sin(k.a) * SETPLAY_ROAM.ry);
+}
+function leaveWall(w: World, team: Team, target: number, block: number[], wall: number[], ground: boolean) {
+  const q = w.players[target];
+  if (Math.hypot(q.x, q.y - goalDir(team) * GOAL.line) > SETPLAY.range) return; // liian kaukana suoraan vetoon
+  const gx = -q.x, gy = goalDir(team) * GOAL.line - q.y, l = Math.hypot(gx, gy) || 1;
+  const at = { x: q.x + (gx / l) * 2, y: q.y + (gy / l) * 2 };
+  const react = ground && Math.hypot(q.x - w.ball.x, q.y - w.ball.y) < ONETIMER.near ? ONETIMER.react : SETPLAY.react;
+  let rusher: number | null = null, best = 1e9;
+  for (const i of block) {
+    const p = w.players[i], d = Math.hypot(p.x - at.x, p.y - at.y);
+    if (p.out || p.down > 0 || isHuman(w, p) || d > best) continue;
+    best = d; rusher = i;
+  }
+  if (rusher !== null) { w.players[rusher].block = null; w.players[rusher].stun = react * 0.7; }
+  for (const i of wall) w.players[i].noTouch = Math.max(w.players[i].noTouch, 0.25); // syöttö pääsee muurin ohi
+  // Pitkän maasyötön linjaa lähin puolustaja lukee joskus syötön
+  let cutter: number | null = null, near = ONETIMER.reach;
+  if (ground && react < ONETIMER.react && random(w) < ONETIMER.cut) w.players.forEach((p, i) => {
+    if (p.team === team || p.role === 'G' || p.out || p.down > 0 || p.block || i === rusher || isHuman(w, p)) return;
+    const dx = q.x - w.ball.x, dy = q.y - w.ball.y, t = ((p.x - w.ball.x) * dx + (p.y - w.ball.y) * dy) / (dx * dx + dy * dy || 1);
+    const d = Math.hypot(p.x - w.ball.x - dx * t, p.y - w.ball.y - dy * t);
+    if (t > 0.25 && t < 0.95 && d < near) { near = d; cutter = i; }
+  });
+  w.setPlay = { team, target, rusher, t: SETPLAY.time, react, cutter };
+}
+
+function stepRestart(w: World) {
+  const r = w.restart!, p = w.players[r.taker], at = takerSpot(r);
+  const wait = r.y * goalDir(r.team) > 0 ? SETPLAY.wait : SETPLAY.quick; // omalta puolelta peli jatkuu nopeammin
+  r.t += DT;
+  stepRoam(w, r);
+  if (r.fly) {
+    r.fly.vz -= TUNE.gravity * DT;
+    r.fly.x += r.fly.vx * DT; r.fly.y += r.fly.vy * DT; r.fly.z += r.fly.vz * DT;
+    if (r.fly.z < 0 || r.t > 1.5) r.fly = null;
+  }
+  // Vastustajat pysyvät vähintään HITIN.clear metrin päässä, omalle paikalleen saa asettua lyhintä tietä
+  for (const [i, q] of w.players.entries()) {
+    if ((r.stage === 'setup' && r.spots[i] && r.t < wait) || q.team === r.team || q.role === 'G' || q.out || q.down > 0) continue;
+    const dx = q.x - r.x, dy = q.y - r.y, d = Math.hypot(dx, dy) || 1e-6;
+    if (d >= HITIN.clear) continue;
+    // Lähin kohta kaarella, joka mahtuu kaukaloon: laidan vieressä kierretään sivulle
+    const from = Math.atan2(dy, dx);
+    for (let n = 0; n <= 32; n++) {
+      const a = from + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 0.2;
+      const tx = r.x + Math.cos(a) * (HITIN.clear + 0.1), ty = r.y + Math.sin(a) * (HITIN.clear + 0.1);
+      if (rinkDistance(tx, ty) > -TUNE.radius) continue;
+      const l = Math.hypot(tx - q.x, ty - q.y) || 1e-6, k = Math.min(0.2, l);
+      q.x += ((tx - q.x) / l) * k; q.y += ((ty - q.y) / l) * k;
+      break;
+    }
+  }
+  for (const i of r.wall) {
+    // Muuri laskeutuu polvelle, kun on paikallaan
+    const q = w.players[i], k = r.spots[i];
+    if (q.block && Math.hypot(q.x - k.x, q.y - k.y) < 1.5) { q.x += (k.x - q.x) * 0.15; q.y += (k.y - q.y) * 0.15; } // tönäisy ei siirrä muuria
+    if (q.block || q.out || q.changing || q.down > 0 || Math.hypot(q.x - k.x, q.y - k.y) > 0.3) continue;
+    q.block = { t: 0, hold: false }; q.vx = q.vy = 0; q.facing = Math.atan2(r.y - q.y, r.x - q.x);
+  }
+  if (r.stage === 'setup') {
+    if (r.injured !== null) {
+      if (r.t < INJURY.lie) return;
+      replaceHurt(w, r.injured); r.injured = null;
+    }
+    const there = Math.hypot(p.x - at.x, p.y - at.y) < 0.5 && p.down <= 0;
+    const waiting = w.players.some((q) => q.changing
+      || (q.team !== r.team && q.role !== 'G' && !q.out && Math.hypot(q.x - r.x, q.y - r.y) < HITIN.clear - 0.3)); // alue vapaaksi
+    const scattered = r.t < wait && Object.entries(r.spots).some(([i, k]) => {
+      const q = w.players[+i];
+      return !q.out && q.down <= 0 && !isHuman(w, q) && (r.wall.includes(+i) ? !q.block : Math.hypot(q.x - k.x, q.y - k.y) > 0.8);
+    });
+    if (scattered || r.t < HITIN.settle || ((!there || waiting) && r.t < HITIN.max)) return;
+    w.players.forEach((q, i) => { if (q.changing) swapWithBench(w, i); });
+    p.x = at.x; p.y = at.y; p.vx = p.vy = 0; p.down = 0; p.stun = 0; p.noTouch = 0; p.swing = null;
+    p.facing = r.kind === 'free' ? Math.atan2(goalDir(r.team) * GOAL.line - p.y, -p.x) : r.x > 0 ? Math.PI : 0;
+    r.stage = 'ready'; r.t = 0; r.fly = null;
+    take(w, r.taker);
+    Object.assign(w.ball, bladePoint(p));
+  } else if (r.t > HITIN.time) {
+    // Liian hidas: pallo vastustajalle samasta paikasta
+    w.event = { type: 'late', team: r.team, time: w.time };
+    startRestart(w, r.team === 'home' ? 'away' : 'home', r.x, r.y, null, r.kind);
+  }
+}
+
+function controlRestart(w: World, c: Pad, me: Player, input: Input) {
+  const r = w.restart!, pressed = (k: Button) => !!input[k] && !c.prev[k];
+  if (w.ball.owner !== c.controlled) c.hold = null;
+  if (r.team !== me.team) { if (pressed('passLow')) switchPlayer(w, me); }
+  else if (r.stage === 'ready' && w.ball.owner === c.controlled) {
+    // Vapaalyönnistä saa myös laukoa
+    if (me.charge && (pressed('passLow') || pressed('passHigh') || (input.deke && !c.prev.deke))) me.charge = null; // vedon voi perua
+    if (me.charge) {
+      if (input.shoot && me.charge.t < MOVES[me.charge.move].limit) me.charge.t += DT;
+      else shootCharged(w, me, input);
+    } else if (c.hold && pressed('shoot') && r.kind === 'free') {
+      // W ennen kuin A nousi: syöttö lähtee heti ja vastaanottaja laukoo suoraan
+      const h = c.hold, aim = Math.hypot(input.x, input.y) > 0.15 ? { x: input.x, y: input.y } : h.aim;
+      c.hold = null; pass(w, me, h.move, aim, h.t);
+      c.volley = { move: 'shoot', t: 1.8, aim: { x: 0, y: 0 } };
+    } else if (holdPass(w, c, me, input)) { c.prev = { ...input }; return; }
+    else if (pressed('passLow') || pressed('passHigh')) c.hold = { move: pressed('passLow') ? 'passLow' : 'passHigh', t: 0, aim: { x: input.x, y: input.y } };
+    else if (r.kind === 'free' && pressed('shoot')) me.charge = { move: chargeMove(me), t: 0 };
+  }
+  c.prev = { ...input };
+}
+
+/** Lyöjä seisoo paikallaan ja vain tähtää. */
+function aimHitIn(p: Player, input: { x: number; y: number }) {
+  p.vx = p.vy = 0;
+  if (Math.hypot(input.x, input.y) > 0.15) turnTo(p, Math.atan2(input.y, input.x), TUNE.turn);
+}
+
+/** Kuinka sopiva pelaaja on ohjattavaksi (pienempi parempi): lähellä palloa ja sen ja oman maalin välissä. */
+function defenderScore(w: World, p: Player): number {
+  const b = w.ball, o = b.owner === null ? null : w.players[b.owner], free = b.owner === null && b.kind !== 'pass';
+  const at = threatPoint(w, p.team);
+  const foe = o ? o.team !== p.team : !free && b.last !== p.team;
+  const wrong = foe && (p.y - at.y) * goalDir(p.team) > 0.3; // jäi pallon taakse
+  return Math.hypot(p.x - at.x, p.y - at.y) + (wrong ? SWITCH.wrongSide : 0) + p.stun * 3 + (p.changing || p.down > 0 ? 100 : 0);
+}
+
+/** Pelaaja, johon A seuraavaksi vaihtaa. */
+export function nextPlayer(w: World, me = w.players[w.controlled]): number | null {
+  let best = 1e9, pick: number | null = null;
+  w.players.forEach((p, i) => {
+    if (p.team !== me.team || p.role === 'G' || p === me || p.out) return;
+    const d = defenderScore(w, p);
+    if (d < best) { best = d; pick = i; }
+  });
+  return pick;
+}
+
+function switchPlayer(w: World, me: Player) {
+  const c = seat(w, me.team), next = nextPlayer(w, me);
+  if (!c || next === null) return;
+  c.controlled = next; c.switched = w.time;
+  // Uusi pelaaja jatkaa hetken omaa juoksuaan, kunnes nuolet muuttuvat
+  c.glide = { from: null, t: SWITCH.glide };
+}
+
+/** Ohjattavan liike: vaihdon jälkeinen juoksu, vartiointi tai suoraan nuolet. */
+function steer(w: World, c: Pad, p: Player, input: Input): Input {
+  const len = Math.hypot(input.x, input.y);
+  if (w.ball.owner !== null && w.players[w.ball.owner] === p) { c.glide = null; return input; }
+  if (c.guard && c.guard.t >= PASS.tap && w.players.indexOf(p) === c.controlled) {
+    c.glide = null;
+    const g = guard(w, p);
+    if (len < 0.15) return { ...g, sprint: g.sprint || input.sprint };
+    return { x: g.x * 0.5 + (input.x / len) * 0.7, y: g.y * 0.5 + (input.y / len) * 0.7, sprint: input.sprint }; // nuolilla voi korjata paikkaa
+  }
+  const g = c.glide;
+  if (g) {
+    g.from ??= { x: input.x, y: input.y };
+    if ((g.t -= DT) <= 0 || Math.hypot(input.x - g.from.x, input.y - g.from.y) > 0.2) c.glide = null;
+    else return { x: p.vx / TUNE.run, y: p.vy / TUNE.run, sprint: input.sprint };
+  }
+  return input;
+}
+
+/** Vastaanottaja juoksee itse pallolle. Pelaaja voi ottaa ohjat, kun pallo on maassa vapaassa tilassa. */
+function autoRun(w: World, c: Pad, input: Input): boolean {
+  if (w.passTarget !== c.controlled || w.ball.owner !== null) return false;
+  const changed = Math.hypot(input.x - w.passInput.x, input.y - w.passInput.y) > 0.2;
+  if (!changed) w.passInput = { x: input.x, y: input.y };
+  if (w.passPoint && !w.ball.lob && !c.volley && changed && Math.hypot(input.x, input.y) > 0.15) { w.passTarget = null; w.passPoint = null; return false; }
+  return true;
+}
+
+// ---------- Maalivahti ----------
+/** Pelaajan oma maalivahti pitää palloa: A syöttää. */
+export const keeperHolds = (w: World, team: Team = 'home') => padOf(w, team) !== null && w.ball.owner !== null && w.players[w.ball.owner].role === 'G' && w.players[w.ball.owner].team === team;
+
+/** Kenelle maalivahti heittää: nuolen suunnassa olevalle, ilman nuolta vapaimmalle. */
+function throwTarget(w: World, k: Player, aim: { x: number; y: number }): number | null {
+  const steer = Math.hypot(aim.x, aim.y) > 0.15, foes = w.players.filter((f) => f.team !== k.team && f.role !== 'G' && !f.out && f.down <= 0);
+  let best = 1e9, pick: number | null = null;
+  w.players.forEach((q, i) => {
+    if (q.team !== k.team || q.role === 'G' || q.out) return;
+    const dx = q.x - k.x, dy = q.y - k.y, d = Math.hypot(dx, dy) || 1e-6;
+    let score = q.changing || q.down > 0 ? 10 : 0;
+    if (steer) score += Math.abs(angleDiff(Math.atan2(dy, dx), Math.atan2(aim.y, aim.x))) * 4 + d * 0.12; // samassa suunnassa lähempi
+    else {
+      const open = Math.min(9, ...foes.map((f) => Math.hypot(f.x - q.x, f.y - q.y)));
+      const lane = Math.min(9, ...foes.map((f) => {
+        const t = clamp(((f.x - k.x) * dx + (f.y - k.y) * dy) / (d * d), 0, 1);
+        return Math.hypot(f.x - k.x - dx * t, f.y - k.y - dy * t);
+      }));
+      score += d * 0.2 - Math.min(open, 4) - Math.min(lane, 2) * 1.5;
+    }
+    if (score < best) { best = score; pick = i; }
+  });
+  return pick;
+}
+
+/** Maalivahti heittää pallon maata pitkin. */
+function throwBall(w: World, k: Player, aim: { x: number; y: number }) {
+  const b = w.ball, target = throwTarget(w, k, aim), q = target === null ? null : w.players[target];
+  const d = q ? Math.hypot(q.x - b.x, q.y - b.y) : 8;
+  const crisp = q ? crispness(w, k.team, Math.atan2(q.y - b.y, q.x - b.x), b.y) : 0, speed = clamp(11 + d * 0.5, 12, 19) + 3 * crisp, t = d / speed, at = q && crisp ? openLead(w, q, b, speed) : null;
+  const a = at ? Math.atan2(at.y - b.y, at.x - b.x) : q ? Math.atan2(q.y + q.vy * t * 0.7 - b.y, q.x + q.vx * t * 0.7 - b.x) : k.facing;
+  k.hold = 0; k.noTouch = 1;
+  const c = seat(w, k.team);
+  if (c) c.hold = null;
+  Object.assign(b, { owner: null, kind: 'pass', last: k.team, z: 0.05, vz: 0, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, direct: false, crisp });
+  w.passTarget = target; w.passPoint = null; w.passInput = { x: aim.x, y: aim.y };
+  if (c && target !== null) c.controlled = target;
+}
+
+function controlKeeper(w: World, c: Pad, input: Input) {
+  const k = w.players[w.ball.owner!], h = c.hold;
+  c.volley = null; c.guard = null; c.spin = null;
+  if (h) {
+    if (Math.hypot(input.x, input.y) > 0.15) h.aim = { x: input.x, y: input.y };
+    if (!input.passLow) throwBall(w, k, h.aim);
+  } else if (input.passLow && !c.prev.passLow && k.hold < KEEPER.wait - KEEPER.ready) c.hold = { move: 'passLow', t: 0, aim: { x: input.x, y: input.y } };
+  c.prev = { ...input };
+}
+
+function stepKeeper(w: World, k: Player) {
+  const b = w.ball, s = Math.sign(-goalDir(k.team)); // oman maalin puoli
+  const line = s * GOAL.line, base = (-s * Math.PI) / 2, fast = b.kind === 'shot' ? b.fast : 1; // nopeaan vetoon reagoidaan samassa suhteessa nopeammin
+  if (k.save && (k.save.t += DT) > 0.55) k.save = null;
+
+  if (k.hold > 0) {
+    // Pallo kiinni: hetken päästä avaus kentälle
+    b.x = k.x; b.y = k.y - s * 0.45; b.z = 0.75; b.vx = b.vy = b.vz = 0;
+    if ((k.hold -= DT) <= 0) throwBall(w, k, { x: 0, y: 0 });
+    return;
+  }
+
+  const plane = line - s * KEEPER.out;
+  const t = b.vy * s > 0 ? (plane - b.y) / b.vy : -1;
+  const px = b.x + b.vx * t;
+  const threat = b.owner === null && t > 0 && t < 1.2 && Math.hypot(b.vx, b.vy) > 7 && Math.abs(px) < 1.9;
+  let tx: number, ty = plane, speed = KEEPER.walk;
+  if (threat) {
+    if (k.react === 0) k.react = -random(w) * KEEPER.slow; // reagointi vaihtelee
+    k.react += DT * fast;
+    if (k.react < KEEPER.reaction * (1 - MISFIT.read * (w.ball.shot?.ease ?? 0))) tx = k.x;
+    else {
+      tx = clamp(px, -1.15, 1.15); speed = KEEPER.lunge * fast;
+      const dx = px - k.x, z = b.z + b.vz * t - (TUNE.gravity * t * t) / 2;
+      if (!k.save && Math.abs(dx) > 0.2 && t < 0.35) k.save = { side: dx * -Math.sin(k.facing) > 0 ? 1 : -1, high: z > 0.55, t: 0 };
+    }
+  } else {
+    k.react = 0;
+    // Peitä kulma: maalin keskeltä kohti palloa
+    const dx = b.x, dy = b.y - line, d = Math.hypot(dx, dy) || 1;
+    tx = clamp((dx / d) * 1.05, -0.85, 0.85);
+    ty = line - s * Math.max(0.4, (Math.abs(dy) / d) * KEEPER.out);
+  }
+  const mx = tx - k.x, my = ty - k.y, d = Math.hypot(mx, my), step = speed * DT;
+  if (d > step) { k.x += (mx / d) * step; k.y += (my / d) * step; } else { k.x = tx; k.y = ty; }
+  if (!k.save) turnTo(k, base + clamp(angleDiff(Math.atan2(b.y - k.y, b.x - k.x), base), -0.9, 0.9), 6);
+
+  // Hidas irtopallo jalkojen juuressa: ota kiinni
+  if (b.owner === null && k.noTouch <= 0 && Math.hypot(b.vx, b.vy) < 5 && b.z < 1 && Math.hypot(b.x - k.x, b.y - k.y) < 0.8) grab(w, k);
+}
+
+function grab(w: World, k: Player) {
+  touch(w, k);
+  k.hold = padOf(w, k.team) ? KEEPER.wait : KEEPER.holdTime; w.ball.owner = w.players.indexOf(k); w.setPlay = null; w.passTarget = null; w.passPoint = null; w.ball.curve = 0; w.ball.lob = false; w.ball.rim = 0;
+  w.ball.last = k.team; w.ball.direct = false;
+}
+
+function keeperBlocks(w: World, k: Player): boolean {
+  const b = w.ball, s = Math.sign(k.homeY);
+  if (k.noTouch > 0 || b.vy * s <= 0 || b.z > KEEPER.top) return false;
+  const dx = b.x - k.x, ax = Math.abs(dx);
+  // Terävästä kulmasta tuleva veto kulkee maalivahdin kyljen ohi: peittää etutolpan
+  const sharp = b.kind === 'shot' && Math.abs(b.vx) > 1.5 * Math.abs(b.vy) && ax < KEEPER.body && Math.abs(b.y - k.y) < KEEPER.post;
+  if (!sharp && Math.abs(b.y - k.y) > 0.2) return false;
+  const armSide = k.save && (dx * -Math.sin(k.facing) > 0 ? 1 : -1) === k.save.side;
+  const armZ = k.save && (k.save.high ? b.z > 0.4 : b.z < 0.7);
+  const near = b.kind === 'shot' ? clamp((b.zone - 0.72) / 0.08, 0, 1) : 0, far = b.kind === 'shot' && b.zone >= 0.5 ? 1 - near : 0;
+  if (!sharp && ax > KEEPER.body + KEEPER.nearBody * near && !(armSide && armZ && ax < KEEPER.arm + KEEPER.nearArm * near)) return false;
+  // Matala veto voi mennä jalkojen välistä
+  const legs = b.kind === 'shot' && b.z < 0.35 && ax < 0.16;
+  const sure = b.kind === 'shot' ? 1 - MISFIT.slip * (b.shot?.ease ?? 0) : 1; // väärällä paikalla pelaavan veto on helpompi torjua
+  if (random(w) < sure * ((legs ? KEEPER.legs - (KEEPER.legs - KEEPER.nearLegs) * near : KEEPER.slip - (KEEPER.slip - KEEPER.nearSlip) * near) + KEEPER.farSlip * far + (b.kind === 'shot' ? levelOf(w).keeper * (k.team === 'away' ? 1 : -0.5) : 0))) { k.noTouch = 0.3; return false; } // lipsahtaa läpi
+  const speed = Math.hypot(b.vx, b.vy);
+  if (speed > 10) w.event = { type: 'save', team: k.team, time: w.time };
+  if (b.kind === 'shot' && b.shot && !b.shot.counted && b.shot.team !== k.team) { b.shot.counted = true; countShot(w, b.shot.team, b.shot.number); }
+  if (random(w) < (b.kind !== 'shot' && speed < 12 ? 0.6 : speed < 20 ? KEEPER.grabSlow : KEEPER.grabFast)) { grab(w, k); return true; }
+  // Kimmoke
+  b.vy = -s * speed * (0.18 + random(w) * 0.2);
+  b.vx = (Math.sign(dx) || 1) * speed * (0.1 + random(w) * 0.25);
+  b.vz = 0.5 + random(w) * 2.8; b.last = k.team; b.direct = false; deflect(w); k.noTouch = 0.4;
+  return true;
+}
+
+// ---------- Vapaa pallo ----------
+/** Kimmoke katkaisee syötön: ohjaus palaa pelaajalle. */
+function deflect(w: World) {
+  const b = w.ball;
+  b.kind = 'loose'; b.curve = 0; b.lob = false; b.rim = 0; b.bank = 0; w.passTarget = null; w.passPoint = null;
+}
+
+const SUBSTEPS = 6; // kova laukaus ei saa hypätä maalivahdin tai tolpan läpi
+
+function stepFreeBall(w: World) {
+  const b = w.ball, fast = b.kind === 'shot' ? b.fast : 1, steps = Math.round(SUBSTEPS * fast);
+  for (let n = 0; n < steps && b.owner === null; n++) {
+    if (fast > 1 && b.kind !== 'shot' && n >= SUBSTEPS) return; // kimmonnut pallo jatkaa tavallista vauhtia
+    const dt = (DT * (b.kind === 'shot' ? fast : 1)) / (b.kind === 'shot' ? steps : SUBSTEPS);
+    const fromY = b.y;
+    if (b.z > 0 || b.vz > 0) {
+      b.vz -= TUNE.gravity * dt; b.z += b.vz * dt;
+      if (b.z <= 0) {
+        const landed = b.lob;
+        if (b.lob) { b.lob = false; b.vx *= 0.4; b.vy *= 0.4; } // pitkä pallo pysähtyy lähelle tulopaikkaa
+        b.z = 0; b.vz = b.vz < -1.6 ? (landed ? Math.min(3.2, -b.vz * 0.45) : -b.vz * TUNE.floorBounce) : 0; b.vx *= 0.93; b.vy *= 0.93; }
+      if (b.curve) {
+        const v = Math.hypot(b.vx, b.vy) || 1, ax = (-b.vy / v) * b.curve * dt, ay = (b.vx / v) * b.curve * dt;
+        b.vx += ax; b.vy += ay;
+      }
+    } else {
+      const f = Math.exp(-(b.rim > 0 ? PASS.rimFriction : TUNE.ballFriction) * dt);
+      b.vx *= f; b.vy *= f;
+    }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+
+    // Maaliviivan ylitys edestä
+    const s = Math.sign(b.y), post = GOAL.halfW - TUNE.ballRadius * 0.5;
+    if (Math.abs(fromY) < GOAL.line && Math.abs(b.y) >= GOAL.line && Math.abs(b.x) < GOAL.halfW + 0.12 && b.z < GOAL.height + 0.08) {
+      if (Math.abs(b.x) < post && b.z < GOAL.height - 0.06) {
+        const team: Team = s < 0 ? 'home' : 'away';
+        if (b.direct) {
+          w.event = { type: 'nogoal', team, time: w.time };
+          grab(w, w.players.find((p) => p.role === 'G' && p.team !== team)!);
+          return;
+        }
+        w.score[team]++;
+        // Maali päättää vastustajan vanhimman jäähyn
+        const k = w.penalties.find((q) => q.team !== team);
+        if (k) endPenalty(w, k); w.goalTimer = 3.2; w.event = { type: 'goal', team, time: w.time };
+        // Tekijä on viimeksi palloa pelannut kentällä oleva, muuten lähin
+        const can = w.players.map((_, i) => i).filter((i) => w.players[i].team === team && w.players[i].role !== 'G' && !w.players[i].out), last = w.touched[team];
+        w.scorer = last !== null && can.includes(last) ? last : can.sort((i, j) => Math.hypot(w.players[i].x - b.x, w.players[i].y - b.y) - Math.hypot(w.players[j].x - b.x, w.players[j].y - b.y))[0] ?? null;
+        countGoal(w, team);
+        for (const p of w.players) { p.block = null; p.charge = null; p.deke = null; p.tackle = null; }
+        return;
+      }
+      b.y = s * (GOAL.line - 0.02); b.vy *= -0.55; b.vx += (random(w) - 0.5) * 8;
+      deflect(w);
+      w.event = { type: 'post', team: s < 0 ? 'home' : 'away', time: w.time };
+    }
+    // Maalin takaa eteen nostettu pallo nousee maalin yli, muut kimpoavat verkosta
+    const lifted = b.lob && b.vz > 0 && b.vy * Math.sign(b.y) < 0 && Math.abs(b.vy) > Math.abs(b.vx);
+    if (b.z < GOAL.height && !lifted && Math.abs(b.y) > GOAL.line && keepOutOfGoals(b, TUNE.ballRadius, 0.35)) deflect(w);
+    if (b.rim > 0) {
+      // Laitasyöttö liukuu laitaa pitkin eikä kimpoa siitä
+      const v = Math.hypot(b.vx, b.vy);
+      b.rim -= v * dt;
+      if (keepInRink(b, TUNE.ballRadius, 0)) { const n = Math.hypot(b.vx, b.vy) || 1; b.vx *= v / n; b.vy *= v / n; }
+    } else if (b.bank > 0 && b.z < OVER.height && keepInRink(b, TUNE.ballRadius, TUNE.boards)) {
+      b.bank--; // syöttö laidan kautta jatkuu syöttönä
+    } else {
+      // Tarpeeksi korkealla laitaan tuleva pallo menee yli, reunaan osuva joskus
+      if (b.z > OVER.height && rinkDistance(b.x, b.y) + TUNE.ballRadius > 0 && (b.z > OVER.sure || random(w) < OVER.rim)) {
+        const team: Team = b.last === 'home' ? 'away' : 'home';
+        w.event = { type: 'out', team, time: w.time };
+        startRestart(w, team, b.x, b.y, { x: b.x, y: b.y, z: b.z, vx: b.vx * 0.8, vy: b.vy * 0.8, vz: b.vz });
+        return;
+      }
+      if (keepInRink(b, TUNE.ballRadius, TUNE.boards)) deflect(w);
+    }
+
+    for (const p of w.players) {
+      if (p.role === 'G') { if (keeperBlocks(w, p)) break; continue; }
+      if (p.block && b.kind === 'shot' && p.team !== b.last && p.noTouch <= 0 && b.z < BLOCK.height && Math.hypot(p.x - b.x, p.y - b.y) < BLOCK.width) {
+        if (random(w) > BLOCK.chance * (1 - 0.25 * tiredness(p))) { p.noTouch = 0.3; continue; } // menee ohi
+        const v = Math.hypot(b.vx, b.vy);
+        knock(w, p.team, Math.atan2(-b.vy, -b.vx) + (random(w) - 0.5) * 2.4, v * (0.12 + random(w) * 0.2));
+        b.vz = random(w) * 3; p.noTouch = 0.15;
+        w.event = { type: 'block', team: p.team, time: w.time };
+        break;
+      }
+      // Laukaus osuu vastustajan jalkoihin. Harjoituksessa vastustaja on pelkkä este.
+      if (w.ai ? p.team === b.last || b.kind !== 'shot' || p.noTouch > 0 || b.z > 1 : p.team === 'home' || b.z > 1.7) continue;
+      const wide = w.ai ? 0.32 : 0.42;
+      const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy) || 1e-6;
+      if (d < wide) {
+        b.x = p.x - (dx / d) * wide; b.y = p.y - (dy / d) * wide;
+        bounce(b, dx / d, dy / d, 0.35); b.last = p.team; b.direct = false; b.vz += random(w) * 4; deflect(w);
+      }
+    }
+  }
+}
+
+/** Maalin jälkeen pallo jää verkkoon. */
+function ballInNet(b: Ball) {
+  const s = Math.sign(b.y);
+  b.vx *= 0.85; b.vy *= 0.85; b.vz -= TUNE.gravity * DT;
+  b.x = clamp(b.x + b.vx * DT, -GOAL.halfW + 0.2, GOAL.halfW - 0.2);
+  b.y = s * clamp(Math.abs(b.y + b.vy * DT), GOAL.line + 0.1, GOAL.line + GOAL.depth - 0.2);
+  b.z = Math.max(0, b.z + b.vz * DT);
+}
+
+function tryPickup(w: World, inputs: Inputs) {
+  const b = w.ball, speed = Math.hypot(b.vx, b.vy);
+  if (b.owner !== null || speed > TUNE.catchSpeed || (b.kind === 'shot' && speed > 9)) return;
+  let best = 1e9, pick = -1;
+  w.players.forEach((p, i) => {
+    if ((p.team === 'away' && !w.ai) || p.role === 'G' || p.noTouch > 0) return;
+    if (b.lob && b.vz > 0 && p.team === b.last) return; // oma ei nappaa pitkää palloa heti lähdössä
+    // Suoraan ilmasta ylettyy korkeammalle kuin haltuunotossa
+    const c = padOf(w, p.team), high = c?.controlled === i ? c.volley !== null : w.passTarget === i;
+    if (b.z > (high ? 1.4 : 0.8)) return;
+    const blade = bladePoint(p);
+    const body = Math.hypot(p.x - b.x, p.y - b.y), d = Math.min(body, Math.hypot(blade.x - b.x, blade.y - b.y));
+    // Vastustajan kova syöttö katkeaa vain, jos se tulee melkein lapaan
+    if (b.kind === 'pass' && b.last !== p.team && speed > 8 && d > 0.5 - (0.5 - CRISP.steal) * b.crisp) return;
+    if ((body < TUNE.reach || d < TUNE.pickup) && d < best) { best = d; pick = i; }
+  });
+  if (pick < 0) return;
+  const p = w.players[pick], c = padOf(w, p.team), input = inputs[p.team], auto = c?.controlled !== pick, fromPass = b.kind === 'pass' && b.last === p.team;
+  // Odottava laukaus lähtee, vaikka pallon saisi toinen oma pelaaja kuin aiottu vastaanottaja
+  const meant = c !== null && w.passTarget !== null;
+  const move = auto && !meant ? undefined : c?.volley?.move, aim = c?.volley?.aim ?? input;
+  const touch = move === 'passLow' || move === 'passHigh'; // yhden kosketuksen syöttö ei karkaa lavasta
+  // Kova syöttö voi pompata lavasta, väsyneeltä useammin
+  const set = fromPass && !b.lob && w.setPlay?.team === p.team && w.setPlay.target === pick; // vaparin syöttö tulee valmiiseen lapaan
+  if (!touch && !set && b.kind === 'pass' && speed > 12 + (b.last === p.team ? 5 * b.crisp : 0) && random(w) < (OVER.touch + OVER.tiredTouch * tiredness(p)) * (b.last === p.team ? 1 - 0.7 * b.crisp : 1)) {
+    const v = speed * 0.6;
+    knock(w, p.team, Math.atan2(b.vy, b.vx) + (random(w) - 0.5) * 1.2, v);
+    b.vz = 4 + random(w) * 2.5; b.z = Math.max(b.z, 0.05); p.noTouch = 0.4;
+    return;
+  }
+  const from = { vx: b.vx, vy: b.vy, z: b.z };
+  take(w, pick);
+  w.ready = null; if (w.guest) w.guest.ready = null;
+  if (c) c.volley = null;
+  if (c) c.ready = set && !move ? { slot: pick, at: w.time, from, hold: { x: input.x, y: input.y } } : null;
+  if (move === 'shoot') directShot(w, p, from, fromPass, input);
+  else if (touch) pass(w, p, move, aim, 0, true);
+  else if (w.ai && auto && fromPass && !c
+    && (w.setPlay?.team === p.team ? random(w) < SETPLAY.oneTimer : goodDirectShot(p) && random(w) < 0.4)) {
+    directShot(w, p, from, true, { x: pickCorner(w, p.team), y: goalDir(p.team) });
+  } else b.vz = 0;
+}
+
+const goodDirectShot = (p: Player) => {
+  const d = GOAL.line - p.y * goalDir(p.team);
+  return d > 1 && d < 8 && Math.abs(p.x) < d;
+};
+
+function carry(w: World) {
+  const b = w.ball, p = w.players[b.owner!];
+  // Lapa ei ulotu laidan tai maalin läpi, joten pallo jää niiden eteen.
+  const blade = { ...bladePoint(p), vx: 0, vy: 0 };
+  keepOutOfGoals(blade, TUNE.ballRadius, 0);
+  keepInRink(blade, TUNE.ballRadius, 0);
+  if (Math.hypot(blade.x - b.x, blade.y - b.y) > TUNE.lose) { b.owner = null; b.kind = 'loose'; return; }
+  const f = 1 - Math.exp(-TUNE.stick * DT);
+  const nx = b.x + p.vx * DT + (blade.x - b.x - p.vx * DT) * f;
+  const ny = b.y + p.vy * DT + (blade.y - b.y - p.vy * DT) * f;
+  b.vx = (nx - b.x) / DT; b.vy = (ny - b.y) / DT;
+  b.x = nx; b.y = ny; b.z *= 0.7; b.vz = 0;
+  keepOutOfGoals(b, TUNE.ballRadius, 0.4);
+  keepInRink(b, TUNE.ballRadius, 0.7);
+}
+
+/** Vapaalyönnissä ohjattavakin juoksee paikalleen, jos nuolia ei paineta. */
+const takesSpot = (w: World, c: Pad, input: Input) => !!w.restart?.spots[c.controlled] && Math.hypot(input.x, input.y) < 0.15;
+/** Yksi askel. guestInput = vierasjoukkuetta ohjaavan näppäimet, merkitsee vain kaksinpelissä (w.guest). */
+export function step(w: World, input: Input, guestInput: Input = IDLE) {
+  const inputs: Inputs = { home: input, away: guestInput };
+  const seen = () => { w.prev = { ...input }; if (w.guest) w.guest.prev = { ...guestInput }; };
+  w.time += DT;
+  stepBoxes(w);
+  if (w.over) { stepBreak(w); return; }
+  stepRef(w);
+  if (w.breakTime > 0) {
+    w.breakTime += DT; stepBreak(w);
+    if (w.autopilot && w.breakTime > MATCH.pause) nextPeriod(w);
+    seen();
+    return;
+  }
+  if (w.draw) { stepBench(w); stepDraw(w, inputs); return; }
+  // Kello käy vain pelin ollessa käynnissä
+  if (w.ai && w.goalTimer <= 0 && !w.restart && (w.clock -= realDT(w) * clockRate(w)) <= 0) { endPeriod(w); return; }
+  if (w.ai && w.goalTimer <= 0 && !w.restart) for (const k of w.penalties) if ((k.left -= realDT(w)) <= 0) endPenalty(w, k);
+  const celebrating = w.goalTimer > 0;
+  if (w.setPlay && ((w.setPlay.t -= DT) <= 0 || celebrating)) w.setPlay = null;
+  if (celebrating) {
+    if ((w.goalTimer -= DT) <= 0) { if (w.period > MATCH.periods) w.over = true; else faceoff(w); return; }
+    ballInNet(w.ball);
+    for (const team of humans(w)) if (inputs[team].change && !padOf(w, team)!.prev.change) askChange(w, team); // vaihdon voi pyytää myös maalin jälkeen
+    seen();
+  } else for (const team of humans(w)) control(w, team, inputs[team]);
+
+  const auto = { home: false, away: false }; // pelaaja juoksee itse: nuolet tähtäävät maalivahdin syöttöä, syöttö on tulossa tai paikka vaparissa odottaa
+  if (!celebrating) for (const team of humans(w)) { const c = padOf(w, team)!; auto[team] = keeperHolds(w, team) || autoRun(w, c, inputs[team]) || takesSpot(w, c, inputs[team]); }
+
+  const energy = w.autopilot ? null : w.players.map((p) => p.energy);
+  // Kaksinpelissä joukkueet liikkuvat ensimmäisenä vuorotellen
+  const first = w.guest && Math.round(w.time / DT) % 2 ? 6 : 0;
+  w.players.forEach((_, n) => {
+    const i = (n + first) % 12, p = w.players[i];
+    if (p.out) { p.energy = Math.min(1, p.energy + ENERGY.bench * DT); p.noTouch = 1; return; }
+    p.noTouch = Math.max(0, p.noTouch - DT);
+    p.dekeWait = Math.max(0, p.dekeWait - DT);
+    p.pokeWait = Math.max(0, p.pokeWait - DT);
+    p.stun = Math.max(0, p.stun - DT);
+    p.cut = Math.max(0, p.cut - DT);
+    p.tackleWait = Math.max(0, p.tackleWait - DT);
+    if (p.down > 0) {
+      const f = Math.exp(-4.5 * DT);
+      p.down = Math.max(0, p.down - DT);
+      p.vx *= f; p.vy *= f; p.x += p.vx * DT; p.y += p.vy * DT;
+      return;
+    }
+    if (p.swing && (p.swing.t += DT) > 0.28) p.swing = null;
+    if (p.block) {
+      const k = p.block;
+      if (w.restart?.wall.includes(i)) k.t = 0; // muuri pysyy, kunnes pallo lähtee
+      k.hold &&= isHuman(w, p) && !!inputs[p.team].deke;
+      if ((k.t += DT) > BLOCK.max || (!k.hold && k.t > BLOCK.min)) { p.block = null; p.stun = BLOCK.rise; }
+    }
+    if (celebrating) { celebrate(w, p, i); return; }
+    if (p.role === 'G') { stepKeeper(w, p); return; }
+    if (p.team === 'away' && !w.ai) { // harjoitus: vastustajat vain seisovat
+      const a = Math.atan2(w.ball.y - p.y, w.ball.x - p.x);
+      if (Math.abs(angleDiff(a, p.facing)) > 0.25) turnTo(p, a, 4);
+      return;
+    }
+    const c = padOf(w, p.team), mine = c?.controlled === i, taking = w.restart?.taker === i;
+    if (mine && taking && w.restart!.stage === 'ready') aimHitIn(p, inputs[p.team]);
+    else if (c && mine && !taking && !auto[p.team] && (!p.changing || w.ball.owner === i)) movePlayer(p, standing(w, c, inputs[p.team]) ? IDLE : steer(w, c, p, inputs[p.team]));
+    else obey(w, i);
+    if (!mine) {
+      if (Math.hypot(p.vx, p.vy) < 0.5 && !p.swing) {
+        const a = Math.atan2(w.ball.y - p.y, w.ball.x - p.x);
+        if (Math.abs(angleDiff(a, p.facing)) > 0.25) turnTo(p, a, 6);
+      }
+      return;
+    }
+  });
+  // Helpommilla tasoilla omat väsyvät hitaammin
+  if (energy) for (let i = 0; i < 5; i++) { const p = w.players[i], lost = energy[i] - p.energy; if (lost > 0) p.energy += lost * (1 - levelOf(w).energy); }
+  if (!celebrating) stepTackles(w);
+  if (!celebrating && !w.restart) for (const team of humans(w)) autoSwitch(w, padOf(w, team)!);
+  stepBench(w);
+  if (!celebrating && !w.restart) bumpBall(w);
+  separate(w);
+  for (const p of w.players) if (p.role !== 'G' && !p.out) {
+    keepOutOfGoals(p, TUNE.radius, 0);
+    keepInRink(p, TUNE.radius, 0);
+  }
+  if (celebrating) return;
+  if (w.restart) {
+    stepRestart(w);
+    if (w.ball.owner === null) return;
+  }
+  tryCut(w);
+  tryPickup(w, inputs);
+  if (w.ball.owner === null) stepFreeBall(w);
+  else if (w.players[w.ball.owner].role !== 'G') carry(w);
+}

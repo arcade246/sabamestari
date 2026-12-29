@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Säbämestari</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#1f2338;user-select:none;-webkit-user-select:none}
+  #game{display:block;touch-action:none;image-rendering:pixelated}
+  .bar{position:fixed;right:calc(env(safe-area-inset-right,0px) + 72px);top:env(safe-area-inset-top,0);display:flex;gap:4px;padding:6px}
+  button{font:12px/1 "Courier New",monospace;font-weight:700;color:#fff;background:#14172bdd;border:2px solid #5a648a;padding:6px 8px;cursor:pointer}
+  button:hover{background:#2b3358}
+  button:focus-visible{outline:2px solid #ffe14a}
+  #full,#mute{position:fixed;z-index:5;right:env(safe-area-inset-right,0);top:env(safe-area-inset-top,0);margin:6px;width:30px;height:28px;padding:0;display:grid;place-items:center}#mute{right:calc(env(safe-area-inset-right,0px) + 34px)}#mute .off,#mute[aria-pressed=true] .on{display:none}#mute[aria-pressed=true] .off{display:inline}#full svg,#mute svg{width:16px;height:16px;fill:none;stroke:#fff;stroke-width:2}#full .in,#full[aria-pressed=true] .out{display:none}#full[aria-pressed=true] .in{display:inline}
+  .top{position:fixed;left:env(safe-area-inset-left,0);top:env(safe-area-inset-top,0);margin:6px;display:grid;gap:4px;justify-items:start;color:#fff;font:700 12px/1.2 "Courier New",monospace;pointer-events:none}
+  .board{display:grid;grid-template-columns:auto auto;gap:4px 12px;align-items:center;padding:7px 9px;background:#0b0d18f2;border:3px solid #5a648a;pointer-events:auto}
+  .led{display:block}.led svg{display:block;height:100%;transform:skewX(-5deg)}.led polygon{fill:#3a1216}.led .on{fill:#ff4a36}
+  .score{display:flex;gap:7px;align-items:center}.score .led{height:38px}.score .led .on{fill:#ffd23c}.score .led polygon:not(.on){fill:#2e2712}
+  .time{display:grid;justify-items:center;gap:3px}#clock{height:40px}#period{font-size:12px;color:#c3cae6}
+  .shots{color:#c3cae6;white-space:nowrap}.shots b{color:#fff;font-size:14px}
+  #more{justify-self:end;width:26px;height:26px;padding:0;font-size:18px;line-height:1}#more[aria-expanded=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
+  .score i{width:11px;height:34px;background:var(--home);outline:2px solid #8a94b8}.score i:last-child{background:var(--away)}
+  #call{position:fixed;inset:18% 0 auto;text-align:center;font:700 clamp(28px,7vw,72px)/1 "Courier New",monospace;color:#fff;text-shadow:3px 3px 0 #14172b,-2px -2px 0 #14172b,3px -2px 0 #14172b,-2px 3px 0 #14172b;pointer-events:none}
+  #call.goal,#call.now{color:#ffe14a}#call.save,#call.post,#call.lost,#call.steal,#call.bump,#call.block,#call.cut,#call.tackle,#call.out,#call.late,#call.nogoal,#call.hint,#call.draw,#call.early,#call.through,#call.foul,#call.penalty,#call.injury{font-size:clamp(18px,3.4vw,36px)}
+  .energy{position:fixed;right:env(safe-area-inset-right,0);bottom:0;margin:6px;padding:6px 8px;font:700 12px/1.3 "Courier New",monospace;color:#fff;background:#14172bdd;pointer-events:none}
+  .cols{display:flex;gap:12px;margin-top:4px}.cols span{color:#aeb6d8}
+  .cols div div div{display:flex;align-items:center;gap:5px;padding:1px 3px;border-left:3px solid transparent}
+  .cols b{width:2ch;text-align:right}.cols i{width:56px;height:7px;background:#2b3358}.cols u{display:block;height:100%}
+  .cols .me{border-color:#ffe14a}.cols .out b{color:#ffe14a;text-decoration:underline}
+  @media (max-height:560px){.score .led{height:26px}.score i{height:22px}#clock{height:30px}}
+  #pens{display:grid;gap:3px}#pens div{display:flex;gap:8px;align-items:center;padding:4px 9px;background:#0b0d18f2;border-left:8px solid var(--home)}#pens .away{border-color:var(--away)}#pens .led{height:24px}#pens span{white-space:nowrap}
+  #stats{position:fixed;left:env(safe-area-inset-left,0);bottom:0;margin:6px;padding:5px 7px;background:#0b0d18e6;border:2px solid #5a648a}#stats table{border-collapse:collapse}#stats th{color:#aeb6d8;font-weight:700}#stats th,#stats td{padding:1px 5px;text-align:right}#stats th:nth-child(2),#stats td:nth-child(2){text-align:left}#stats td.zero{color:#7580a8}#stats .on td:nth-child(2){color:#ffe14a}
+  #call.goal{white-space:pre-line;font-size:clamp(14px,2.6vw,26px);line-height:1.15}#call.goal::first-line{font-size:clamp(28px,7vw,72px)}
+  .cols .pen{opacity:.45}.cols .pen b,.cols .hurt b{color:#ff8a78;text-decoration:line-through}.cols .hurt{opacity:.6}
+  [hidden]{display:none!important}
+  .over{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:16px;text-align:center;background:#14172bcc;color:#fff;font:700 clamp(28px,7vw,72px)/1 "Courier New",monospace}
+  .over button{font-size:16px;padding:10px 14px;min-width:220px}.over small{font-size:16px;line-height:1.3}#verdict{color:#ffe14a}
+  #call.count{white-space:pre-line;color:#ffe14a;font-size:clamp(16px,2.8vw,28px)}#call.count::first-line{font-size:clamp(44px,9vw,84px)}
+  #dim{position:fixed;inset:0;background:#0a0c1c80;pointer-events:none}
+  #replay{position:fixed;right:env(safe-area-inset-right,0);top:env(safe-area-inset-top,0);margin:10px;display:grid;justify-items:end;gap:6px;font:700 12px/1.2 "Courier New",monospace;color:#fff;text-shadow:1px 1px 0 #14172b;pointer-events:none}
+  #replay span{position:absolute;left:3px;right:3px;bottom:3px;padding:3px 4px;font-size:10px;text-align:center;background:#14172bcc}
+  #replay canvas{display:block;image-rendering:pixelated;border:3px solid #fff;box-shadow:4px 4px 0 #14172b}
+  #replay b{position:absolute;right:9px;top:9px;padding:3px 8px;font-size:26px;line-height:1;color:#fff;background:#d82f38;border:2px solid #fff;animation:blink 1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .pausing #menu{background:#14172b73}.pausing .panel{background:#14172bc4}.pausing .panel.pause{width:min(400px,100%)}.pausing #call,.pausing .help{display:none}
+  .panel.pause h1{font-size:clamp(24px,6vw,34px)}.panel .mid{text-align:center;color:#fff}.pause .go{background:#2c8a57;border-color:#6fe06a}.pause .go:hover{background:#38a96b}
+  .step{align-items:center}.step output{min-width:56px;text-align:center}.panel .step button{min-width:38px}.panel [aria-disabled=true],.panel button:disabled{opacity:.4}.panel button:disabled{cursor:default}
+  .binds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:6px}.binds button{display:flex;justify-content:space-between;gap:10px;align-items:center;text-align:left}.binds b{color:#ffe14a;white-space:nowrap}.panel .binds .wait{border-color:#ffe14a;background:#4a4420}
+  .keys{font-size:12px;color:#c3cae6}
+  .menu .bar,.menu .top,.menu #call,.menu .help,.menu .energy{display:none}
+  #menu{position:fixed;inset:0;overflow:auto;display:grid;padding:16px;background:#14172b8c;color:#fff;font:700 14px/1.35 "Courier New",monospace}
+  .panel{margin:auto;box-sizing:border-box;width:min(720px,100%);padding:18px 20px;background:#14172bf2;border:3px solid #5a648a;display:grid;gap:12px;align-content:start}
+  .panel.start{width:min(400px,100%)}.start .go{background:#2c8a57;border-color:#6fe06a}
+  .panel.main{width:min(360px,100%);justify-items:stretch}
+  .panel h1{margin:0;text-align:center;font-size:clamp(30px,8vw,44px);line-height:1;color:#ffe14a;text-shadow:3px 3px 0 #d82f38}
+  .panel h2{margin:0;font-size:22px;line-height:1.1;color:#ffe14a}.panel p{margin:0;color:#c3cae6}.panel .warn{color:#ff9d8c}
+  .panel button,.panel select,.panel input[type=text]{font:inherit;color:#fff;background:#232a4a;border:2px solid #5a648a;padding:7px 10px;min-height:34px;box-sizing:border-box}
+  .panel button:hover{background:#364075}.panel [aria-pressed=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
+  .panel :focus-visible{outline:3px solid #fff;outline-offset:2px}
+  .list{display:grid;gap:8px}.list .big{padding:12px;font-size:17px}
+  .row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:center}.opts{display:flex;flex-wrap:wrap;gap:6px}
+  .panel select,.panel input[type=text]{width:100%;max-width:340px;user-select:text;-webkit-user-select:text}
+  .foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}.foot .go{margin-left:auto;background:#2c8a57;border-color:#6fe06a}.foot .go:hover{background:#38a96b}.foot .danger{background:#a32632;border-color:#ff8a78}
+  .seats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px}.seat{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;padding:10px;background:#232a4a;border:2px solid #5a648a}.seat.ok{border-color:#6fe06a}.seat.ok small:last-child{color:#8df088}.seat i{width:34px;height:46px;background:linear-gradient(var(--shirt,#353e66) 78%,var(--second,#353e66) 0);border:2px solid #fff}.seat small{display:block;min-height:1.35em;color:#c3cae6;font-size:12px}.seat b{font-size:17px;overflow-wrap:anywhere}.panel .url.code{font-size:44px;letter-spacing:.18em;font-weight:700;margin:4px 0}.join{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.join input[type=text]{width:9em;font-size:20px;text-transform:uppercase;letter-spacing:.12em}.panel .url{color:#ffe14a;font-size:18px;text-align:center;user-select:text;-webkit-user-select:text}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}.cards button{display:grid;gap:4px;text-align:left;align-content:start}.cards b{font-size:15px}.cards small{font-size:12px}
+  .next{display:grid;gap:4px;padding:12px;text-align:center;background:#232a4a;border:2px solid #ffe14a}.next b{font-size:18px}
+  .tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;align-items:start}
+  .panel table{border-collapse:collapse;width:100%;font-size:12px}.panel caption{text-align:left;color:#ffe14a;padding-bottom:4px;font-size:14px}
+  .panel th,.panel td{padding:3px 4px;text-align:right;border-bottom:1px solid #353e66;white-space:nowrap}.panel th:nth-child(2),.panel td:nth-child(2),.games td:first-child{text-align:left;white-space:normal}.panel .games td:nth-child(2){text-align:right}
+  .panel tr.mine td{background:#3b4478;color:#ffe14a}.panel tr.cut td{border-bottom:2px dashed #6fe06a}
+  .kit{width:min(544px,100%);image-rendering:pixelated;background:#2467b8;justify-self:center}
+  .panel .dot{width:26px;min-height:26px;height:26px;padding:0}.panel .dot[aria-pressed=true]{outline:3px solid #ffe14a;outline-offset:1px}.panel input[type=color]{width:44px;height:28px;padding:0;border:2px solid #fff;background:none}
+  @media (max-width:560px){.row{grid-template-columns:1fr;gap:4px}}
+  .roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:8px}.card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 8px;align-items:center;padding:8px;background:#232a4a;border:2px solid #5a648a}
+  .card .no,.panel .card input.no{width:46px;height:38px;min-height:38px;padding:0;text-align:center;font:700 20px/38px "Courier New",monospace;color:var(--ink);background:var(--shirt);border:2px solid #fff}.card b{font-size:14px;line-height:1.15}.panel .card input.name{padding:4px 6px;min-height:28px;font-size:13px}.card small{display:block;color:#c3cae6;font-size:11px}
+  .card dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);margin:0;text-align:center;border-top:1px solid #4a5480;padding-top:4px}.card dt{font-size:10px;color:#aeb6d8}.card dd{margin:0;font-size:15px}
+  .top:has(#stats:not([hidden]))~.help{display:none}
+  .help{position:fixed;left:env(safe-area-inset-left,0);bottom:0;margin:6px;padding:6px 8px;font:700 12px/1.3 "Courier New",monospace;color:#fff;background:#14172bdd;pointer-events:none}
+  #rotate{display:none;position:fixed;inset:0;place-items:center;background:#14172b;color:#fff;font:700 22px "Courier New",monospace}
+  @media (pointer:coarse){.help{display:none}}
+  @media (orientation:portrait) and (pointer:coarse){#rotate{display:grid}}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Säbämestari, pelikenttä"></canvas>
+<div class="bar"><button id="pause" type="button">Tauko</button></div>
+<div class="top">
+  <div class="board">
+    <div class="score"><i></i><span id="score" class="led" role="img"></span><i></i></div>
+    <div class="time"><span id="clock" class="led" role="timer"></span><small id="period"></small></div>
+    <div class="shots" title="Laukaukset kohti maalia">Kohti maalia <b id="shots"></b></div>
+    <button id="more" type="button" aria-expanded="false" aria-controls="stats" aria-label="Oman joukkueen pelaajatilastot" title="Pelaajatilastot">+</button>
+  </div>
+  <div id="pens"></div>
+  <div id="stats" hidden></div>
+</div>
+<div id="call" role="status"></div>
+<div class="help"></div>
+<div class="energy"><div class="cols"><div><span>Kentällä</span><div id="line"></div></div><div><span>Penkillä</span><div id="bench"></div></div></div></div>
+<div id="dim" hidden></div>
+<div id="replay" hidden><canvas></canvas><b>R</b><span>Ohita millä tahansa näppäimellä</span></div>
+<div id="result" class="over" hidden><div id="verdict"></div><small id="final"></small><button id="again" type="button">Uusi ottelu</button><button id="leave" type="button">Päävalikko</button></div>
+<div id="menu" hidden></div>
+<button id="mute" type="button" aria-label="Mykistä äänet" title="Mykistä äänet" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 6h3l4-4v12l-4-4H1z" fill="#fff"/><path class="on" d="M11 5v6M14 3v10"/><path class="off" d="M10.500 5.500l5 5M15.500 5.500l-5 5"/></svg></button>
+<button id="full" type="button" aria-label="Koko näyttö" title="Koko näyttö" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="out" d="M1 6V1h5M10 1h5v5M15 10v5h-5M6 15H1v-5"/><path class="in" d="M6 1v5H1M15 6h-5V1M10 15v-5h5M1 10h5v5"/></svg></button>
+<div id="rotate">Käännä puhelin</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
