@@ -49,3 +49,20 @@ test('vana syntyy tasavälein pallon reitille, haihtuu ja pysyy paikallaan tauol
 test('nopeat vedot ovat oletus, alkuperäiset saa asetuksista', () => {
   assert.equal(cleanStore({}).fast, true); assert.equal(cleanStore({ fast: false }).fast, false); assert.equal(cleanStore({ fast: 'x' as never }).fast, true);
 });
+
+test('omalta puolelta veto menee usein ohi, hyökkäyspuolelta tarkkuus on ennallaan', () => {
+  const onGoal = (y: number) => {
+    let n = 0;
+    for (let s = 1; s <= 300; s++) {
+      const w = createWorld(); w.draw = null; w.level = 'normal'; w.seed = s * 3557; const me = w.players[1];
+      w.players.forEach((p, i) => { p.ai.think = 99; if (p.role !== 'G' && i !== 1) { p.x = i < 6 ? -9.3 : 9.3; p.y = 14 - (i % 6) * 0.3; p.stun = 9; } });
+      Object.assign(me, { x: 0, y, facing: -Math.PI / 2 }); Object.assign(w.ball, { x: 0, y: y - 0.8, owner: 1, last: 'home' }); w.controlled = 1;
+      for (let k = 0; k < 30; k++) step(w, { x: 0, y: -1, sprint: false, shoot: true });
+      for (let k = 0; k < 130 && w.goalTimer <= 0 && !w.restart; k++) step(w, { x: 0, y: -1, sprint: false });
+      if (w.onGoal.home > 0) n++;
+    }
+    return n / 300;
+  };
+  const r = [onGoal(-4), onGoal(5), onGoal(11)]; console.log('vedoista kohti maalia', r);
+  assert.ok(r[0] > 0.95); assert.ok(r[1] > 0.45 && r[1] < 0.75); assert.ok(r[2] > 0.3 && r[2] < 0.55 && r[2] < r[1]);
+});

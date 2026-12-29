@@ -69,10 +69,9 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
   }
 
   // ---------- Näkymät ----------
-  const ball = () => h('img', { class: 'ball', src: './komeetta.png', alt: '', draggable: 'false' });
   const views: Record<Screen, () => Child[]> = {
     main: () => [
-      ball(), h('h1', {}, 'SÄBÄMESTARI'),
+      h('h1', {}, 'SÄBÄMESTARI'),
       h('div', { class: 'list' },
         button('Yksittäinen ottelu', () => go('single'), 'big'),
         button(store.seasons.cup && store.seasons.cup.winner === null ? 'Jatka turnausta' : 'Turnaus', () => go('cup'), 'big'),
@@ -126,7 +125,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     },
     start: () => {
       const pick = (on: boolean) => () => { answer(on); go('main'); };
-      return [ball(), h('h1', {}, 'SÄBÄMESTARI'), h('p', { class: 'mid' }, 'Pelataanko koko näytöllä?'),
+      return [h('h1', {}, 'SÄBÄMESTARI'), h('p', { class: 'mid' }, 'Pelataanko koko näytöllä?'),
         h('div', { class: 'list' }, button('Koko näyttö', pick(true), 'big go'), button('Ikkunassa', pick(false), 'big')),
         h('p', { class: 'mid' }, 'Voit vaihtaa milloin tahansa oikean yläkulman napista.')];
     },

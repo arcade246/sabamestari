@@ -182,7 +182,7 @@ export const LEVELS: Record<Level, {
   steal: number; cut: number; reach: number; win: number; foul: number; bump: number; mate: number; energy: number; draw: number;
 }> = {
   easy: { name: 'Helppo', speed: 0.78, pace: 0.85, think: 2, act: 0.4, poke: 0.32, aim: 1.6, keeper: 0.09, steal: 0.97, cut: 0.96, reach: 2.4, win: 1.3, foul: 0.2, bump: 0.8, mate: 1.7, energy: 0.65, draw: 0.32 },
-  normal: { name: 'Normaali', speed: 0.88, pace: 0.92, think: 1.4, act: 0.7, poke: 0.42, aim: 1.25, keeper: 0.045, steal: 0.93, cut: 0.92, reach: 2.2, win: 1.18, foul: 0.35, bump: 0.6, mate: 1.35, energy: 0.8, draw: 0.24 },
+  normal: { name: 'Normaali', speed: 0.88, pace: 0.92, think: 1.2, act: 0.7, poke: 0.42, aim: 1.25, keeper: 0.025, steal: 0.88, cut: 0.92, reach: 2.2, win: 1.18, foul: 0.35, bump: 0.6, mate: 1.35, energy: 0.8, draw: 0.24 },
   hard: { name: 'Vaikea', speed: 1, pace: 1, think: 1, act: 1, poke: 0.5, aim: 1, keeper: 0, steal: 0.88, cut: 0.88, reach: 2.05, win: 1.08, foul: 0.55, bump: 0.42, mate: 1, energy: 1, draw: 0.17 },
 };
 /** Tekoälyotteluissa pelataan aina vaikean tason säännöillä. */
@@ -233,6 +233,15 @@ export const FOUL = {
   repeat: 0.1, // jokainen aiempi vapaalyönti nostaa pelaajan jäähyn todennäköisyyttä näin paljon
   shove: 0.55, offBall: 0.25, boards: 0.3, tired: 0.6, chance: 0.2, // pallottomaan, laidan lähellä, väsyneenä, maalipaikan esto
 };
+/** Pelaajan W-taklauksen kertoimet tasoittain [rike, jäähy]: puhdas = pallollinen edestä tai sivulta, takaa, palloton = pallo on yli loose metrin päässä. Kaikki 1 = ennen 30.12.2026. */
+export const HARDHIT: { loose: number } & Record<Level, Record<'clean' | 'behind' | 'off', [number, number]>> = {
+  loose: 2,
+  easy: { clean: [1.3, 1.2], behind: [1.2, 1.3], off: [1.8, 1.5] },
+  normal: { clean: [1.75, 1.6], behind: [1.5, 1.8], off: [2.9, 2.1] },
+  hard: { clean: [1.25, 1.7], behind: [1.25, 2], off: [2.2, 2.3] },
+};
+/** Veto omalta puolelta menee usein ohi: todennäköisyys keskiviivalla (mid) ja syvältä, deep metrin päästä keskiviivasta (far). easy = kerroin pelaajalle helpolla. */
+export const WILD = { mid: 0.3, far: 0.6, deep: 9, easy: 0.6 };
 /** Pelaajan joukkueen jäähyt ovat harvinaisempia (mine), ja osa ohjattavan rikkeistä onkin puhtaita riistoja (clean). */
 export const PENALTY = { mine: 0.4, clean: 0.35, most: 2, run: 7, x: 11.2, y: 3.7, gap: 1.3 };
 /** Loukkaantumisen todennäköisyys kaatumisesta. */
@@ -1056,7 +1065,10 @@ function shoot(w: World, p: Player, move: Shot, power: number, input: { x: numbe
   const tz = height + err() * (low ? 0.6 : 1.6);
   // Maaliin päin laukaistessa sivuohjaus valitsee kulman. Suoraan syötöstä tähdätään aina maaliin.
   if (direct || Math.abs(angleDiff(aim, toGoal)) < 2.6) {
-    const tx = clamp(input.x, -1, 1) * 0.85 + err() * 2.1;
+    let tx = clamp(input.x, -1, 1) * 0.85 + err() * 2.1;
+    const deep = -b.y * goalDir(p.team); // metriä keskiviivasta oman maalin suuntaan
+    if (deep > 0 && random(w) < (WILD.mid + (WILD.far - WILD.mid) * Math.min(1, deep / WILD.deep)) * (w.level === 'easy' && isHuman(w, p) ? WILD.easy : 1))
+      tx = (tx + (random(w) - 0.5) * 0.8 < 0 ? -1 : 1) * (GOAL.halfW + 0.8 + random(w) * 1.6); // tolpan ohi sille puolelle, jonne tähdättiin
     dir = Math.atan2(gy - b.y, tx - b.x);
     dist = Math.hypot(gy - b.y, tx - b.x);
   }
@@ -1416,7 +1428,9 @@ function hit(w: World, p: Player, o: Player, type: Tackle, dir: number) {
   const f = FOUL[type], hurt = o.down > 0 && w.bench[o.team].some((q) => !q.hurt)
     && random(w) < INJURY[type] * (1 + tiredness(o)) * (nearBoards(o) ? 1.6 : 1);
   // Pelkkä tönäisy vihelletään harvemmin kuin kaato
-  judge(w, p, o, ((beside ? f.beside : a > 1.5 ? f.behind : f.front) + (had ? 0 : FOUL.offBall)) * (type === 'hard' && o.down <= 0 ? FOUL.shove : 1), f.penalty, hurt);
+  const own = HARDHIT[w.level], off = !had && Math.hypot(w.ball.x - o.x, w.ball.y - o.y) > HARDHIT.loose; // kamppailu irtopallosta ei ole pallottoman taklaamista
+  const [more, worse] = mine && !shoulder ? (off ? own.off : !beside && a > 1.5 ? own.behind : own.clean) : [1, 1];
+  judge(w, p, o, ((beside ? f.beside : a > 1.5 ? f.behind : f.front) + (had ? 0 : FOUL.offBall)) * (type === 'hard' && o.down <= 0 ? FOUL.shove : 1) * more, f.penalty * worse, hurt);
 }
 
 // ---------- Rikkeet, jäähyt ja loukkaantumiset ----------

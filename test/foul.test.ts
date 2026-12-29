@@ -35,7 +35,7 @@ test('riketodennäköisyys riippuu keinosta ja suunnasta', () => {
   assert.ok(r.hardBehind.foul > r.hardBeside.foul + 0.1);
   assert.ok(r.hardBeside.foul > r.shoulderBeside.foul + 0.04);
   assert.ok(r.shoulderBeside.foul < 0.12 && r.pokeFront.foul < 0.08);
-  assert.ok(r.hardBehind.penalty > 0.02 && r.hardBehind.penalty < 0.1);
+  assert.ok(r.hardBehind.penalty > 0.02 && r.hardBehind.penalty < 0.2);
   const easy = fouls(0, -1.7, { shoot: true }, 'easy').foul, normal = fouls(0, -1.7, { shoot: true }, 'normal').foul;
   assert.ok(easy < normal && normal < r.hardBehind.foul, `${easy} ${normal}`);
 });
@@ -144,4 +144,23 @@ test('jokainen aiheutettu vapaalyönti kasvattaa pelaajan jäähyriskiä', () =>
   };
   const r = [0, 2, 5].map(rate); console.log('jäähyn todennäköisyys rikkeestä, kun aiempia on 0, 2 ja 5', r);
   assert.ok(r[1] > r[0] + 0.1 && r[2] > r[1] + 0.15);
+});
+
+test('pallottoman taklaaminen on selvästi suurempi riski kuin puhdas taklaus', () => {
+  const rate = (own: boolean, level: Level, away = 8) => {
+    let foul = 0, pen = 0;
+    for (let s = 1; s <= 500; s++) {
+      const w = createWorld(); w.draw = null; w.level = level; w.seed = s * 3557;
+      w.players.forEach((p, i) => { p.ai.think = 99; if (p.role !== 'G' && i !== 1 && i !== 7) { p.x = i < 6 ? -9 : 9; p.y = (i % 6) * 2 - 4; } });
+      Object.assign(w.players[7], { x: 0, y: 0, facing: Math.PI / 2 }); Object.assign(w.players[1], { x: 1.6, y: 0, facing: Math.PI }); w.controlled = 1;
+      if (own) Object.assign(w.ball, { x: 0, y: 1.4, owner: 7, last: 'away' }); else { Object.assign(w.players[9], { x: away, y: -10 }); Object.assign(w.ball, { x: away, y: -9, owner: 9, last: 'away' }); }
+      for (let k = 0; k < 30 && !w.restart; k++) step(w, { ...idle, shoot: k === 0 });
+      if (type(w) === 'foul' || type(w) === 'penalty') foul++;
+      if (type(w) === 'penalty') pen++;
+    }
+    return { foul: foul / 500, pen: pen / 500 };
+  };
+  const clean = rate(true, 'normal'), off = rate(false, 'normal'), easy = rate(false, 'easy'); console.log('W-taklaus', { clean, off, easy });
+  assert.ok(clean.foul < 0.2 && clean.pen < 0.06); assert.ok(off.foul > 0.35 && off.foul < 0.55 && off.pen > 0.1 && off.pen < 0.22);
+  assert.ok(easy.foul < off.foul - 0.15);
 });

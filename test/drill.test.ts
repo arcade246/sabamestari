@@ -62,7 +62,7 @@ test('keskialoitukset: voitot ja häviöt lasketaan, pohjaan jäänyt nappi ei o
   assert.ok(quick.d.score.home >= 8, JSON.stringify(quick.d.results)); assert.equal(quick.d.score.home + quick.d.score.away, 10);
   const never = play({ kind: 'draw' }, () => idle); assert.ok(never.d.score.away >= 8);
   const held = play({ kind: 'draw' }, () => ({ ...idle, passLow: true })); assert.ok(held.d.score.away >= 7);
-  const early = play({ kind: 'draw' }, (w) => ({ ...idle, passLow: !!w.draw && w.draw.whistle - w.draw.t < 0.2 })); assert.equal(early.d.score.home, 0, 'varaslähtö häviää');
+  const early = play({ kind: 'draw' }, (w) => ({ ...idle, passLow: !!w.draw && w.draw.whistle - w.draw.t < 0.2 })); assert.ok(early.d.score.home <= 2, 'varaslähtö häviää, ellei vastustaja hätäile vielä aiemmin (noin 4 %)');
 });
 
 test('harjoituksen valinnat tallentuvat, vialliset korjataan', () => {

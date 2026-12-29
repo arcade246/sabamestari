@@ -1,4 +1,4 @@
-// Piirtää liekehtivän sählypallon: public/komeetta.png (aloitusnäyttö) ja public/komeetta.ico (välilehti ja työpöydän kuvake).
+// Piirtää liekehtivän sählypallon: public/komeetta.ico (välilehti ja työpöydän kuvake).
 // Käyttö: node tools/kuvake.mjs
 import { deflateSync, crc32 } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -74,6 +74,5 @@ function ico(images) {
 }
 
 mkdirSync(`${root}public`, { recursive: true });
-writeFileSync(`${root}public/komeetta.png`, png(32, 6));
 writeFileSync(`${root}public/komeetta.ico`, ico([[16, 1], [24, 1], [32, 1], [24, 2], [32, 2], [32, 4], [32, 8]].map(([n, t]) => [n * t, png(n, t)])));
 if (process.argv[2]) for (const n of [16, 24, 32]) writeFileSync(`${process.argv[2]}/pallo${n}.png`, png(n, 1)); // tarkistusta varten

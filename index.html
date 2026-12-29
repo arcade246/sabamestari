@@ -55,7 +55,6 @@
   .panel.start{width:min(400px,100%)}.start .go{background:#2c8a57;border-color:#6fe06a}
   .panel.main{width:min(360px,100%);justify-items:stretch}
   .panel h1{margin:0;text-align:center;font-size:clamp(30px,8vw,44px);line-height:1;color:#ffe14a;text-shadow:3px 3px 0 #d82f38}
-  .panel .ball{display:block;width:96px;height:96px;margin:-4px auto -4px;image-rendering:pixelated}
   .panel h2{margin:0;font-size:22px;line-height:1.1;color:#ffe14a}.panel p{margin:0;color:#c3cae6}.panel .warn{color:#ff9d8c}
   .panel button,.panel select,.panel input[type=text]{font:inherit;color:#fff;background:#232a4a;border:2px solid #5a648a;padding:7px 10px;min-height:34px;box-sizing:border-box}
   .panel button:hover{background:#364075}.panel [aria-pressed=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
@@ -84,8 +83,6 @@
   @media (orientation:portrait) and (pointer:coarse){#rotate{display:grid}}
   .looks{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}.looks button{display:grid;justify-items:center;gap:6px;padding:8px}.looks canvas{width:100%;max-width:150px;image-rendering:pixelated;background:#2467b8}
   .names{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:3px 12px;color:#fff}.names b{display:inline-block;width:2ch;text-align:right;color:#ffe14a}.panel .done{background:#2c8a57;border-color:#6fe06a}.panel .done:hover{background:#38a96b}
-  /* Matala ikkuna: päävalikko mahtuu kokonaan ilman vieritystä */
-  @media (max-height:710px){.panel .ball{width:64px;height:64px}.panel.main .big{min-height:40px;padding-block:6px}}@media (max-height:630px){.panel .ball{width:32px;height:32px}}
 </style>
 </head>
 <body>
