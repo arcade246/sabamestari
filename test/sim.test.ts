@@ -259,7 +259,7 @@ test('spurtti väsyttää nopeammin, väsynyt on hitaampi ja penkillä palautuu'
     for (let k = 0; k < 8; k++) run(w, { ...idle, x: k % 2 ? 1 : -1, sprint }, 45);
     return p.energy;
   };
-  assert.ok(tire(true) < 0.6 && tire(true) > 0.4 && tire(false) > 0.88);
+  assert.ok(tire(true) < 0.5 && tire(true) > 0.3 && tire(false) > 0.88);
   const w = createWorld(false); const p = w.players[1];
   p.energy = 0; p.x = 8; p.y = 14;
   run(w, { ...idle, y: -1, sprint: true }, 60);

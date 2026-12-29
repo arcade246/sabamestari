@@ -2,7 +2,7 @@
 import { DT, LEVELS, defaultRules, type Input, type Level, type Team, type World } from './sim.ts';
 import { createDuel, doneWatching, leaveDuel, pauseDuel, readyDuel, resumeDuel, returnDuel, running, stepDuel, turned, type Duel } from './duel.ts';
 import { cleanRoster, type Card } from './players.ts';
-import { LEVEL_IDS, SLOW } from './store.ts';
+import { SPEED_IDS, SLOW } from './store.ts';
 import { awayKit, cleanKit, type Kit } from './teams.ts';
 
 /** Yhden selaimen yhteys. backlog = lähettämättä olevat tavut. */
@@ -41,7 +41,7 @@ export const pack = (v: unknown) => JSON.stringify(v, (k, x) => (HIDDEN.has(k) |
 /** Vain sallitut arvot, muuten entinen. */
 export function cleanOptions(v: unknown, or: Options): Options {
   const o = (typeof v === 'object' && v ? v : {}) as Partial<Options>;
-  return { level: LEVEL_IDS.includes(o.level!) ? o.level! : or.level, minutes: [1, 2, 3].includes(o.minutes!) ? o.minutes! : or.minutes, slow: SLOW.includes(o.slow!) ? o.slow! : or.slow, fast: typeof o.fast === 'boolean' ? o.fast : or.fast };
+  return { level: SPEED_IDS.includes(o.level!) ? o.level! : or.level, minutes: [1, 2, 3].includes(o.minutes!) ? o.minutes! : or.minutes, slow: SLOW.includes(o.slow!) ? o.slow! : or.slow, fast: typeof o.fast === 'boolean' ? o.fast : or.fast };
 }
 
 /** Koti on aina ottelun luoja: huoneeseen ensin tullut tai sinne yksin jäänyt. */

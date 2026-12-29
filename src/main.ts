@@ -167,7 +167,7 @@ function joinDuel(how: Extract<Launch, { kind: 'duel' }>) {
   if (how.via === 'lan') history.replaceState(null, '', HASH); // sivun päivitys palaa samaan otteluun
   const host = import.meta.env.DEV ? `${location.hostname}:${DUEL_PORT}` : location.host;
   table = how.via === 'host' ? new HostTable(problem) : how.via === 'join' ? new GuestTable(how.code, problem) : null;
-  net = new Net(table ? () => table!.wire() : `ws://${host}/ws`, () => ({ name: store.name, kit: store.kit, cards: store.roster, autoLines: store.autoLines, options: { level: store.level, minutes: store.minutes, slow: store.slow, fast: store.fast } }), createWorld(), { phase: netPhase, match: netMatch, state: netState,
+  net = new Net(table ? () => table!.wire() : `ws://${host}/ws`, () => ({ name: store.name, kit: store.kit, cards: store.roster, autoLines: store.autoLines, options: { level: store.level === 'extreme' ? 'hard' : store.level, minutes: store.minutes, slow: store.slow, fast: store.fast } }), createWorld(), { phase: netPhase, match: netMatch, state: netState,
     lobby: netLobby, full: () => { if (table) { problem('full'); return; } notice = true; tell('OTTELU ON TÄYNNÄ', 'Kaksi pelaajaa on jo mukana. Pääset mukaan, kun paikka vapautuu.', null); } });
   netPhase('connecting');
 }

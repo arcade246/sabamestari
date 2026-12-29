@@ -2,7 +2,7 @@
 // pelaajan oman ai-muistin osalta; sim.ts toteuttaa komennot samoilla säännöillä kuin ihmiselle.
 import { GOAL } from './config.ts';
 import { boxPlay, openPlay, opening, runner } from './tactics.ts';
-import { BENCH_DOOR, DT, MOVES, SETPLAY, levelOf, padOf, random, type Player, type Tackle, type Team, type World, takerSpot } from './sim.ts';
+import { BENCH_DOOR, DT, MATCH, MOVES, SETPLAY, levelOf, padOf, random, type Player, type Tackle, type Team, type World, takerSpot } from './sim.ts';
 
 export type Act = 'passLow' | 'passHigh' | 'shoot' | Tackle | 'deke' | 'poke' | 'block' | 'release';
 export type Command = { x: number; y: number; sprint: boolean; act?: Act; aim?: { x: number; y: number } };
@@ -102,7 +102,7 @@ export function aiCommand(w: World, i: number): Command {
   // Vapaalyönnin syöttö juuri lähtenyt: vartijat ehtivät vain katkoa läheltä menevän
   if (w.setPlay && w.setPlay.team !== p.team && w.setPlay.t > SETPLAY.time - w.setPlay.react && dist(p, b) > 1)
     return { x: 0, y: 0, sprint: false, act: cut ? 'poke' : undefined };
-  if (!owner && side !== p.team && chaser(w, p.team) === p) {
+  if (!owner && side !== p.team && chasers(w, p.team, hunters(w, p.team)).includes(p)) {
     const lead = Math.min(0.5, dist(p, b) / 14);
     const cmd = goTo(p, b.x + b.vx * lead, b.y + b.vy * lead, 1.5, 0.1, 0.5);
     if (cut) cmd.act = 'poke';
@@ -134,12 +134,10 @@ export function receive(w: World, p: Player): Command {
   return goTo(p, b.x + b.vx * lead, b.y + b.vy * lead, 1.5, 0.15, 0.8);
 }
 
-function chaser(w: World, team: Team): Player | null {
-  const b = w.ball, at = { x: b.x + b.vx * 0.25, y: b.y + b.vy * 0.25 };
-  const me = humanIn(w, team);
-  let best = me ? dist(me, at) - 1.5 : 1e9, pick: Player | null = null; // ihminen hakee pallon, jos on suunnilleen lähin
-  for (const p of skaters(w, team)) if (p !== me && !p.changing && p.stun <= 0 && p.down <= 0 && dist(p, at) < best) { best = dist(p, at); pick = p; }
-  return pick;
+/** Pallon hakijat lähimmästä alkaen. Ihminen hakee pallon, jos on suunnilleen lähin. */
+function chasers(w: World, team: Team, n: number): Player[] {
+  const b = w.ball, at = { x: b.x + b.vx * 0.25, y: b.y + b.vy * 0.25 }, me = humanIn(w, team), most = me ? dist(me, at) - 1.5 : 1e9;
+  return skaters(w, team).filter((p) => p !== me && !p.changing && p.stun <= 0 && p.down <= 0 && dist(p, at) < most).sort((p, q) => dist(p, at) - dist(q, at)).slice(0, n);
 }
 
 function attackShape(w: World, p: Player): Command {
@@ -170,7 +168,8 @@ function defend(w: World, p: Player, owner: Player | null): Command {
   if (carrierFoe?.charge && p.stun <= 0 && !p.block && dist(p, carrierFoe) > 1.7 && dist(p, carrierFoe) < 8
     && clearance([p], b, { x: 0, y: GOAL.line * m }) < 0.7 && random(w) < (!padOf(w, p.team) ? AI.blockRate : AI.mateBlockRate) * drive(w, p) * DT)
     return { x: 0, y: 0, sprint: false, act: 'block' };
-  if (carrierFoe && presser(w, p.team, carrierFoe) === p) {
+  const pack = carrierFoe ? pressers(w, p.team, carrierFoe, hunters(w, p.team)) : [], rank = pack.indexOf(p);
+  if (carrierFoe && rank >= 0) {
     // Prässääjä pysyy pallollisen ja oman maalin välissä ja yrittää riistoa
     const gx = -carrierFoe.x, gy = GOAL.line * m - carrierFoe.y, gl = Math.hypot(gx, gy) || 1;
     const near = dist(p, carrierFoe), gap = near < 2.2 ? 0.7 : 1.4;
@@ -178,6 +177,8 @@ function defend(w: World, p: Player, owner: Player | null): Command {
     // Hitaan pallollisen luona mennään suoraan pallolle, muuten katkaistaan juoksulinja
     let tx = slow ? b.x : carrierFoe.x + carrierFoe.vx * 0.22 + (gx / gl) * gap;
     let ty = slow ? b.y : carrierFoe.y + carrierFoe.vy * 0.22 + (gy / gl) * gap;
+    // Toinen ja kolmas karvaaja tulevat pallolle eri sivuilta, eivät samaan jonoon
+    if (rank > 0) { const side = (rank === 1) === (p.x > pack[0].x) ? 1 : -1, off = near < 2.4 ? 0.3 : 1.2; tx = b.x + carrierFoe.vx * 0.2 + side * off; ty = b.y + carrierFoe.vy * 0.2; }
     if (near < 1.8 && clearance([carrierFoe], p, { x: tx, y: ty }) < 0.8) {
       // Pallollinen on edessä: kierrä se lyhyempää kautta
       const ox = p.x - carrierFoe.x, oy = p.y - carrierFoe.y, turn = ox * (ty - carrierFoe.y) - oy * (tx - carrierFoe.x) > 0 ? 1 : -1;
@@ -224,29 +225,38 @@ export function guard(w: World, p: Player): Command {
 }
 
 function cover(w: World, team: Team, foe: Player): Player | null {
-  const m = flip(team), first = presser(w, team, foe), me = humanIn(w, team);
+  const m = flip(team), first = pressers(w, team, foe, hunters(w, team)), me = humanIn(w, team);
   let best = 1e9, pick: Player | null = null;
   for (const p of skaters(w, team)) {
-    if (p === first || p === me || p.changing || p.down > 0) continue;
+    if (first.includes(p) || p === me || p.changing || p.down > 0) continue;
     const d = Math.hypot(p.x - foe.x * 0.55, p.y - (foe.y + GOAL.line * m) / 2);
     if (d < best) { best = d; pick = p; }
   }
   return pick;
 }
 
-function presser(w: World, team: Team, foe: Player): Player | null {
+function presser(w: World, team: Team, foe: Player): Player | null { return pressers(w, team, foe, 1)[0] ?? null; }
+
+/** Montako pelaajaa hakee palloa. Äärimmäisellä tasolla tappiolla oleva vastustaja tulee kahdella, kahden maalin tappiolla tai viimeisessä erässä kolmella. */
+export function hunters(w: World, team: Team): number {
+  if (team !== 'away' || padOf(w, team) || w.autopilot || !levelOf(w).gang) return 1;
+  const behind = w.score.home - w.score.away;
+  return behind <= 0 ? 1 : behind >= 2 || w.period >= MATCH.periods ? 3 : 2;
+}
+
+/** Pallollista lähimmät n karvaajaa parhaasta alkaen. */
+function pressers(w: World, team: Team, foe: Player, n: number): Player[] {
   const m = flip(team), me = humanIn(w, team);
-  if (me && dist(me, foe) < 3.5) return null;
-  let best = 1e9, pick: Player | null = null;
+  if (me && dist(me, foe) < 3.5) return [];
+  const list: { p: Player; d: number }[] = [];
   for (const p of skaters(w, team)) {
     if (p === me || p.changing || p.down > 0) continue;
     const beaten = p.y * m < foe.y * m ? 2.5 : 0; // jäi pallollisen taakse
     // Taktiikassa 1 vastustajan päässä karvaa hyökkääjä, puolustajat pysyvät neliön pohjalla
     const stay = w.defence[team] === 1 ? (foe.y * m < 0 && (p.role === 'LD' || p.role === 'RD') ? 5 : 0) - (w.players.indexOf(p) === w.box[team].head ? 1 : 0) : 0;
-    const d = dist(p, foe) + beaten + p.stun * 4 + stay;
-    if (d < best) { best = d; pick = p; }
+    list.push({ p, d: dist(p, foe) + beaten + p.stun * 4 + stay });
   }
-  return pick;
+  return list.sort((a, b) => a.d - b.d).slice(0, n).map((q) => q.p);
 }
 
 /** Sisäänlyönti: syöttö vapaalle, hädässä pitkä pallo. */

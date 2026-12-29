@@ -8,7 +8,7 @@ import { KEEPER_CARD, PLACES, cleanPlayer, clearStats, defaultRoster, drawNames,
 import { P2P, cleanCode } from './p2p.ts';
 import { SHOWN } from './view.ts';
 import { CORNERS, DRILLS, TOTALS } from './drill.ts';
-import { VOLUMES, ADS, LEVEL_IDS, SLOW, TIMES, cleanName, defaultTimes, type Store } from './store.ts';
+import { VOLUMES, ADS, LEVEL_IDS, SPEED_IDS, SLOW, TIMES, cleanName, defaultTimes, type Store } from './store.ts';
 import type { Lobby, Options } from './room.ts';
 import { PATTERNS, PRESETS, STARTERS, RIVALS, SWATCHES, hasWidth, hex, inkOn, type Kit } from './teams.ts';
 
@@ -35,6 +35,7 @@ const LEVEL_INFO: Record<Level, string> = {
   easy: 'Rauhallinen vauhti, vastustaja antaa tilaa ja pallo on helppo riistää.',
   normal: 'Hieman hitaampi peli ja tasainen vastus.',
   hard: 'Täysi vauhti ja täysi vastus.',
+  extreme: 'Vaikean vauhti, mutta kaikki on kovempaa: tarkat tuomarit, nopea väsyminen, paremmat maalivahdit ja vastustaja, joka karvaa tappiolla joukolla.',
 };
 
 export function createMenu({ store, save, apply, play, resume, shownNow, quit, lan, lobbySend }: Deps) {
@@ -161,7 +162,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     ],
   };
 
-  const SPEEDS: Record<Level, string> = { easy: 'Rauhallinen', normal: 'Normaali', hard: 'Nopea' };
+  const SPEEDS: Record<Level, string> = { easy: 'Rauhallinen', normal: 'Normaali', hard: 'Nopea', extreme: 'Nopea' };
   /** Kaksinpelin aula: joukkueet, luojan asetukset ja kuittaus. Tiedot tulevat palvelimelta. */
   function lobbyView(): Child[] {
     const l = lobby!, o = l.options;
@@ -177,7 +178,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
       !l.foe && code === '' && h('p', {}, l.urls.length ? 'Avaa toisella koneella tämä osoite ja valitse päävalikosta Kaksinpeli:' : 'Avaa peli toisessa ikkunassa ja valitse päävalikosta Kaksinpeli.'),
       !l.foe && l.urls.length > 0 && h('p', { class: 'url' }, l.urls.join('  tai  ')),
       row('Erän pituus', [1, 2, 3].map((m) => ({ value: m, name: `${m} min` })), o.minutes, (minutes) => ({ minutes })),
-      row('Pelin nopeus', LEVEL_IDS.map((v) => ({ value: v, name: SPEEDS[v] })), o.level, (level) => ({ level })),
+      row('Pelin nopeus', SPEED_IDS.map((v) => ({ value: v, name: SPEEDS[v] })), o.level, (level) => ({ level })),
       row('Vedot', SHOTS, o.fast, (fast) => ({ fast })),
       row('Maalin hidastus', SLOW.map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), o.slow, (slow) => ({ slow })),
       h('p', {}, l.host ? 'Sinä valitset asetukset. Muutos peruu molempien kuittaukset.' : 'Ottelun luoja valitsee asetukset.'),

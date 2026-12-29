@@ -169,26 +169,30 @@ export const POKE = {
   cutReach: 1.6, cutTime: 0.35, cut: 0.7, cutClean: 0.6,
 };
 
-export type Level = 'easy' | 'normal' | 'hard';
+export type Level = 'easy' | 'normal' | 'hard' | 'extreme';
 /**
  * Vaikeustasot. speed = pelin nopeus; vastustajan pace = juoksuvauhti, think = päätösten hitaus, act = riistot, katkot, taklaukset ja blokit,
  * poke = riiston onnistuminen, aim = vetojen hajonta; keeper = vastustajan maalivahdin virheet.
  * Pelaajan steal/cut = riisto ja katko, reach = ulottuvuus (m), win = taklausten etu, foul = rikkeiden kerroin,
  * bump = pallon irtoaminen törmäyksessä, mate = omien tekoälypelaajien aktiivisuus, energy = energian kulutus,
- * draw = vastustajan nopein reaktio aloituksessa (s).
+ * draw = vastustajan nopein reaktio aloituksessa (s), sprint = spurtin energiankulutuksen kerroin, strict = kaikkien omien rikkeiden jäähyherkkyys,
+ * gang = tappiolla oleva vastustaja karvaa kahdella tai kolmella. Miinusmerkkinen keeper = molemmat maalivahdit ovat parempia.
  */
 export const LEVELS: Record<Level, {
   name: string; speed: number; pace: number; think: number; act: number; poke: number; aim: number; keeper: number;
-  steal: number; cut: number; reach: number; win: number; foul: number; bump: number; mate: number; energy: number; draw: number;
+  steal: number; cut: number; reach: number; win: number; foul: number; bump: number; mate: number; energy: number; draw: number; sprint: number; strict: number; gang: boolean;
 }> = {
-  easy: { name: 'Helppo', speed: 0.78, pace: 0.85, think: 2, act: 0.4, poke: 0.32, aim: 1.6, keeper: 0.09, steal: 0.97, cut: 0.96, reach: 2.4, win: 1.3, foul: 0.2, bump: 0.8, mate: 1.7, energy: 0.65, draw: 0.32 },
-  normal: { name: 'Normaali', speed: 0.88, pace: 0.92, think: 1.2, act: 0.7, poke: 0.42, aim: 1.25, keeper: 0.025, steal: 0.88, cut: 0.92, reach: 2.2, win: 1.18, foul: 0.35, bump: 0.6, mate: 1.35, energy: 0.8, draw: 0.24 },
-  hard: { name: 'Vaikea', speed: 1, pace: 1, think: 1, act: 1, poke: 0.5, aim: 1, keeper: 0, steal: 0.88, cut: 0.88, reach: 2.05, win: 1.08, foul: 0.55, bump: 0.42, mate: 1, energy: 1, draw: 0.17 },
+  easy: { name: 'Helppo', speed: 0.78, pace: 0.85, think: 2, act: 0.4, poke: 0.32, aim: 1.6, keeper: 0.09, steal: 0.97, cut: 0.96, reach: 2.4, win: 1.3, foul: 0.2, bump: 0.8, mate: 1.7, energy: 0.65, draw: 0.32, sprint: 1, strict: 1, gang: false },
+  normal: { name: 'Normaali', speed: 0.88, pace: 0.92, think: 1.2, act: 0.7, poke: 0.42, aim: 1.25, keeper: 0.025, steal: 0.88, cut: 0.92, reach: 2.2, win: 1.18, foul: 0.35, bump: 0.6, mate: 1.35, energy: 0.8, draw: 0.24, sprint: 1.25, strict: 1, gang: false },
+  hard: { name: 'Vaikea', speed: 1, pace: 1, think: 1, act: 1, poke: 0.5, aim: 1, keeper: 0, steal: 0.88, cut: 0.88, reach: 2.05, win: 1.08, foul: 0.55, bump: 0.42, mate: 1, energy: 1, draw: 0.17, sprint: 1.25, strict: 1, gang: false },
+  extreme: { name: 'Äärimmäinen', speed: 1, pace: 1.05, think: 0.8, act: 1.35, poke: 0.58, aim: 0.85, keeper: -0.035, steal: 0.78, cut: 0.78, reach: 1.9, win: 1, foul: 0.75, bump: 0.34, mate: 1, energy: 1.15, draw: 0.14, sprint: 1.5, strict: 1.6, gang: true },
 };
 /** Tekoälyotteluissa pelataan aina vaikean tason säännöillä. */
 export const levelOf = (w: World) => (w.guest && !w.autopilot ? DUEL_LEVELS[w.level] : LEVELS[w.autopilot ? 'hard' : w.level]);
 /** Kaksinpelissä taso muuttaa vain pelin nopeutta, muuten molemmilla on samat säännöt. */
 const DUEL_LEVELS = Object.fromEntries((Object.keys(LEVELS) as Level[]).map((l) => [l, { ...LEVELS.hard, speed: LEVELS[l].speed }])) as typeof LEVELS;
+/** Taso, jonka säännöillä pelataan: kaksinpelissä ja tekoälyotteluissa aina vaikea. */
+const rulesOf = (w: World): Level => (w.guest || w.autopilot ? 'hard' : w.level);
 /** Todellinen aika askelta kohti: helpommilla tasoilla peli kulkee hidastettuna. */
 const realDT = (w: World) => DT / levelOf(w).speed;
 const other = (t: Team): Team => (t === 'home' ? 'away' : 'home');
@@ -197,6 +201,8 @@ const seat = (w: World, team: Team): Pad | null => (team === 'home' ? w : w.gues
 /** Joukkuetta ohjaava ihminen, null = tekoäly. */
 export const padOf = (w: World, team: Team): Pad | null => (w.autopilot ? null : seat(w, team));
 const isHuman = (w: World, p: Player) => { const c = padOf(w, p.team); return c !== null && w.players[c.controlled] === p; };
+/** Pelaajan joukkue väsyy spurtista tason mukaan, tekoälyn joukkue aina samaa vauhtia. */
+const sprintCost = (w: World, p: Player) => (padOf(w, p.team) ? levelOf(w).sprint : 1);
 type Inputs = Record<Team, Input>;
 const IDLE: Input = { x: 0, y: 0, sprint: false };
 /** Ihmisten ohjaamat joukkueet. Kaksinpelissä vuorottelevat, jotta samanaikaisessa painalluksessa kumpikaan ei ole aina ensin. */
@@ -239,6 +245,7 @@ export const HARDHIT: { loose: number } & Record<Level, Record<'clean' | 'behind
   easy: { clean: [1.3, 1.2], behind: [1.2, 1.3], off: [1.8, 1.5] },
   normal: { clean: [1.75, 1.6], behind: [1.5, 1.8], off: [2.9, 2.1] },
   hard: { clean: [1.25, 1.7], behind: [1.25, 2], off: [2.2, 2.3] },
+  extreme: { clean: [1.25, 1.7], behind: [1.2, 1.8], off: [2, 1.9] },
 };
 /** Veto omalta puolelta menee usein ohi: todennäköisyys keskiviivalla (mid) ja syvältä, deep metrin päästä keskiviivasta (far). easy = kerroin pelaajalle helpolla. */
 export const WILD = { mid: 0.3, far: 0.6, deep: 9, easy: 0.6 };
@@ -677,7 +684,7 @@ function startDeke(w: World, p: Player, type: 'spin' | 'tip') {
   });
 }
 
-function movePlayer(p: Player, input: { x: number; y: number; sprint: boolean }) {
+function movePlayer(p: Player, input: { x: number; y: number; sprint: boolean }, cost = 1) { // cost = spurtin energiankulutuksen kerroin
   if (p.deke) { moveDeke(p); return; }
   if (p.block) { // liuku polven varassa
     const f = Math.exp(-7 * DT);
@@ -709,7 +716,7 @@ function movePlayer(p: Player, input: { x: number; y: number; sprint: boolean })
   else { p.vx += (dx / d) * step; p.vy += (dy / d) * step; }
   if (p.swing) turnTo(p, p.swing.dir, 22);
   else if (moving) turnTo(p, Math.atan2(input.y, input.x), TUNE.turn);
-  p.energy = clamp(p.energy + DT * (p.sprinting ? -ENERGY.sprint : moving ? -ENERGY.run * k * len : ENERGY.rest), 0, 1);
+  p.energy = clamp(p.energy + DT * (p.sprinting ? -ENERGY.sprint * cost : moving ? -ENERGY.run * k * len : ENERGY.rest), 0, 1);
   p.x += p.vx * DT; p.y += p.vy * DT;
   p.stride = (p.stride + (Math.hypot(p.vx, p.vy) * DT * Math.PI * 2) / 3.1) % (Math.PI * 2);
 }
@@ -1067,7 +1074,7 @@ function shoot(w: World, p: Player, move: Shot, power: number, input: { x: numbe
   if (direct || Math.abs(angleDiff(aim, toGoal)) < 2.6) {
     let tx = clamp(input.x, -1, 1) * 0.85 + err() * 2.1;
     const deep = -b.y * goalDir(p.team); // metriä keskiviivasta oman maalin suuntaan
-    if (deep > 0 && random(w) < (WILD.mid + (WILD.far - WILD.mid) * Math.min(1, deep / WILD.deep)) * (w.level === 'easy' && isHuman(w, p) ? WILD.easy : 1))
+    if (deep > 0 && random(w) < (WILD.mid + (WILD.far - WILD.mid) * Math.min(1, deep / WILD.deep)) * (rulesOf(w) === 'easy' && isHuman(w, p) ? WILD.easy : 1))
       tx = (tx + (random(w) - 0.5) * 0.8 < 0 ? -1 : 1) * (GOAL.halfW + 0.8 + random(w) * 1.6); // tolpan ohi sille puolelle, jonne tähdättiin
     dir = Math.atan2(gy - b.y, tx - b.x);
     dist = Math.hypot(gy - b.y, tx - b.x);
@@ -1428,7 +1435,7 @@ function hit(w: World, p: Player, o: Player, type: Tackle, dir: number) {
   const f = FOUL[type], hurt = o.down > 0 && w.bench[o.team].some((q) => !q.hurt)
     && random(w) < INJURY[type] * (1 + tiredness(o)) * (nearBoards(o) ? 1.6 : 1);
   // Pelkkä tönäisy vihelletään harvemmin kuin kaato
-  const own = HARDHIT[w.level], off = !had && Math.hypot(w.ball.x - o.x, w.ball.y - o.y) > HARDHIT.loose; // kamppailu irtopallosta ei ole pallottoman taklaamista
+  const own = HARDHIT[rulesOf(w)], off = !had && Math.hypot(w.ball.x - o.x, w.ball.y - o.y) > HARDHIT.loose; // kamppailu irtopallosta ei ole pallottoman taklaamista
   const [more, worse] = mine && !shoulder ? (off ? own.off : !beside && a > 1.5 ? own.behind : own.clean) : [1, 1];
   judge(w, p, o, ((beside ? f.beside : a > 1.5 ? f.behind : f.front) + (had ? 0 : FOUL.offBall)) * (type === 'hard' && o.down <= 0 ? FOUL.shove : 1) * more, f.penalty * worse, hurt);
 }
@@ -1448,7 +1455,7 @@ function judge(w: World, p: Player, o: Player, chance: number, severity: number,
   }
   // Maalipaikan estäminen tuo jäähyn herkemmin
   if (Math.hypot(o.x, o.y + goalDir(p.team) * GOAL.line) < 9) severity += FOUL.chance;
-  if (padOf(w, p.team)) severity *= PENALTY.mine;
+  if (padOf(w, p.team)) severity *= PENALTY.mine * levelOf(w).strict;
   if (foul) {
     const n = w.fouls[p.team][p.number] ?? 0;
     severity += FOUL.repeat * n; w.fouls[p.team][p.number] = n + 1;
@@ -1564,7 +1571,7 @@ function obey(w: World, i: number) {
   else {
     // Tason ja vastustajan vahvuuden mukainen juoksuvauhti
     const pace = p.team === 'away' && !w.autopilot && !w.guest ? levelOf(w).pace * (1 + (w.rival - 0.5) * 0.06) : 1;
-    movePlayer(p, pace === 1 ? c : { x: c.x * pace, y: c.y * pace, sprint: c.sprint });
+    movePlayer(p, pace === 1 ? c : { x: c.x * pace, y: c.y * pace, sprint: c.sprint }, sprintCost(w, p));
   }
   if (w.restart) p.energy = Math.min(1, Math.max(energy, p.energy) + ENERGY.rest * DT); // katkolla ehtii hengähtää
   if (p.charge) p.charge.t += DT;
@@ -1979,7 +1986,7 @@ function keeperBlocks(w: World, k: Player): boolean {
   // Matala veto voi mennä jalkojen välistä
   const legs = b.kind === 'shot' && b.z < 0.35 && ax < 0.16;
   const sure = b.kind === 'shot' ? 1 - MISFIT.slip * (b.shot?.ease ?? 0) : 1; // väärällä paikalla pelaavan veto on helpompi torjua
-  if (random(w) < sure * ((legs ? KEEPER.legs - (KEEPER.legs - KEEPER.nearLegs) * near : KEEPER.slip - (KEEPER.slip - KEEPER.nearSlip) * near) + KEEPER.farSlip * far + (b.kind === 'shot' ? levelOf(w).keeper * (k.team === 'away' ? 1 : -0.5) : 0))) { k.noTouch = 0.3; return false; } // lipsahtaa läpi
+  if (random(w) < sure * ((legs ? KEEPER.legs - (KEEPER.legs - KEEPER.nearLegs) * near : KEEPER.slip - (KEEPER.slip - KEEPER.nearSlip) * near) + KEEPER.farSlip * far + (b.kind === 'shot' ? levelOf(w).keeper * (k.team === 'away' ? 1 : levelOf(w).keeper < 0 ? 0.5 : -0.5) : 0))) { k.noTouch = 0.3; return false; } // lipsahtaa läpi
   const speed = Math.hypot(b.vx, b.vy);
   if (speed > 10) w.event = { type: 'save', team: k.team, time: w.time };
   if (b.kind === 'shot' && b.shot && !b.shot.counted && b.shot.team !== k.team) { b.shot.counted = true; countShot(w, b.shot.team, b.shot.number); }
@@ -2229,7 +2236,7 @@ export function step(w: World, input: Input, guestInput: Input = IDLE) {
     }
     const c = padOf(w, p.team), mine = c?.controlled === i, taking = w.restart?.taker === i;
     if (mine && taking && w.restart!.stage === 'ready') aimHitIn(p, inputs[p.team]);
-    else if (c && mine && !taking && !auto[p.team] && (!p.changing || w.ball.owner === i)) movePlayer(p, standing(w, c, inputs[p.team]) ? IDLE : steer(w, c, p, inputs[p.team]));
+    else if (c && mine && !taking && !auto[p.team] && (!p.changing || w.ball.owner === i)) movePlayer(p, standing(w, c, inputs[p.team]) ? IDLE : steer(w, c, p, inputs[p.team]), sprintCost(w, p));
     else obey(w, i);
     if (!mine) {
       if (Math.hypot(p.vx, p.vy) < 0.5 && !p.swing) {
@@ -2240,7 +2247,7 @@ export function step(w: World, input: Input, guestInput: Input = IDLE) {
     }
   });
   // Helpommilla tasoilla omat väsyvät hitaammin
-  if (energy) for (let i = 0; i < 5; i++) { const p = w.players[i], lost = energy[i] - p.energy; if (lost > 0) p.energy += lost * (1 - levelOf(w).energy); }
+  if (energy) for (let i = 0; i < 5; i++) { const p = w.players[i], lost = energy[i] - p.energy; if (lost > 0) p.energy = Math.max(0, p.energy + lost * (1 - levelOf(w).energy)); }
   if (!celebrating) stepTackles(w);
   if (!celebrating && !w.restart) for (const team of humans(w)) autoSwitch(w, padOf(w, team)!);
   stepBench(w);

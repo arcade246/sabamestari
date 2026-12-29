@@ -37,7 +37,9 @@ export type Store = {
   drill: DrillSetup; // viimeksi valittu harjoitus
   seasons: Record<Kind, Season | null>;
 };
-export const LEVEL_IDS: Level[] = ['easy', 'normal', 'hard'];
+export const LEVEL_IDS: Level[] = ['easy', 'normal', 'hard', 'extreme'];
+/** Kaksinpelissä taso on vain pelin nopeus, joten äärimmäinen olisi sama kuin nopea. */
+export const SPEED_IDS: Level[] = ['easy', 'normal', 'hard'];
 const KEY = 'salibandy'; // pelin vanha nimi: pidetään, jotta tallennukset säilyvät
 
 /** Lue tallennus. Puuttuvat tai vialliset kohdat saavat oletukset. */

@@ -1,5 +1,5 @@
 // Turnaukset ja sarjat: otteluohjelma, muiden ottelujen tulokset, taulukot ja jatkopelit. Ei tunne käyttöliittymää.
-import type { Level } from './sim.ts';
+import { LEVELS, type Level } from './sim.ts';
 import { RIVALS } from './teams.ts';
 
 export type Kind = 'cup' | 'league';
@@ -139,7 +139,7 @@ function advance(s: Season) {
 export function cleanSeason(v: unknown): Season | null {
   const s = v as Season;
   try {
-    if (!s || !FORMATS.some((f) => f.id === s.format) || !['easy', 'normal', 'hard'].includes(s.level) || ![1, 2, 3].includes(s.minutes)) return null;
+    if (!s || !FORMATS.some((f) => f.id === s.format) || !Object.keys(LEVELS).includes(s.level) || ![1, 2, 3].includes(s.minutes)) return null;
     if (s.teams[0] !== -1 || !s.teams.slice(1).every((t) => RIVALS[t]) || !s.rounds[s.round] || !Number.isInteger(s.seed)) return null;
     if (!s.rounds.every((r) => r.games.every((f) => s.teams[f.a] !== undefined && s.teams[f.b] !== undefined))) return null;
     s.groups.forEach((_, g) => table(s, g));
