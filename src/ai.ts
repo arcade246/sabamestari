@@ -1,7 +1,7 @@
 // Tekoäly: päättää, mitä yksi kenttäpelaaja tekee. Ei muuta pelin tilaa muuten kuin
 // pelaajan oman ai-muistin osalta; sim.ts toteuttaa komennot samoilla säännöillä kuin ihmiselle.
 import { GOAL } from './config.ts';
-import { boxPlay, openPlay, opening, runner } from './tactics.ts';
+import { CORNER, atPoint, boxPlay, cornerMate, cornerPlay, midPlay, midRetreat, midRunner, openPlay, opening, runner } from './tactics.ts';
 import { BENCH_DOOR, DT, MATCH, MOVES, SETPLAY, levelOf, padOf, random, type Player, type Tackle, type Team, type World, takerSpot } from './sim.ts';
 
 export type Act = 'passLow' | 'passHigh' | 'shoot' | Tackle | 'deke' | 'poke' | 'block' | 'release';
@@ -109,7 +109,7 @@ export function aiCommand(w: World, i: number): Command {
     return cmd;
   }
   if (cut) return { ...defend(w, p, owner), act: 'poke' };
-  return side === p.team ? attackShape(w, p) : defend(w, p, owner);
+  return side === p.team ? attackShape(w, p) : midRetreat(w, p) ?? defend(w, p, owner);
 }
 
 /** Muurista irronnut: vastaanottajan ja maalin väliin ja polvelle, kun veto on tulossa. */
@@ -121,6 +121,8 @@ function rush(w: World, p: Player, foe: Player): Command {
 }
 
 // ---------- Ilman palloa ----------
+/** Alas pakille syötetty pallo. on = false palauttaa entisen vastaanoton. down = pallon suunta (1 = suoraan alas), depth = ei enää lähellä omaa maalia, meet = matka palloa vastaan (m), slap = pakki pysähtyy lämäriin. */
+export const BACK = { on: true, down: 0.3, depth: 9, meet: 2.5, slap: 0.35 };
 /** Syötön vastaanottaja tulee palloa vastaan. */
 export function receive(w: World, p: Player): Command {
   const b = w.ball, away = dist(p, b), lead = 0.25;
@@ -128,6 +130,14 @@ export function receive(w: World, p: Player): Command {
     // Vaparin syöttö tulee lapaan: vastaanottaja odottaa paikallaan, jos pallo kulkee ulottuvilta
     const v = Math.hypot(b.vx, b.vy) || 1, dx = p.x - b.x, dy = p.y - b.y, along = (dx * b.vx + dy * b.vy) / v;
     if (along > 0 && Math.abs(dx * b.vy - dy * b.vx) / v < 0.6) return { x: 0, y: 0, sprint: false };
+  }
+  const v = Math.hypot(b.vx, b.vy), m = flip(p.team);
+  if (BACK.on && !b.lob && v > 4 && b.vy * m > BACK.down * v && p.y * m < BACK.depth) {
+    // Alaspäin tuleva syöttö: syöttölinjalle ja palloa vastaan, jolloin vauhti on haltuunotossa valmiiksi ylöspäin
+    const dx = b.vx / v, dy = b.vy / v, along = (p.x - b.x) * dx + (p.y - b.y) * dy, off = Math.abs((p.x - b.x) * dy - (p.y - b.y) * dx);
+    const still = atPoint(w, p) && padOf(w, p.team)?.volley?.move === 'shoot'; // suora lämäri odotetaan paikallaan
+    const meet = still ? 0 : clamp((along / v) * 6 - off, 0, BACK.meet);
+    if (along > 0.3) return goTo(p, b.x + dx * Math.max(0, along - meet), b.y + dy * Math.max(0, along - meet), 99, 0.1, 0.6);
   }
   if (w.passPoint && (b.lob || away > 4)) return goTo(p, w.passPoint.x, w.passPoint.y - (b.lob ? 0.5 * -flip(p.team) : 0), 1.5, 0.15, 0.8);
   if (!w.passPoint && away > 6) return { x: 0, y: 0, sprint: false };
@@ -143,6 +153,10 @@ function chasers(w: World, team: Team, n: number): Player[] {
 function attackShape(w: World, p: Player): Command {
   const open = openPlay(w, p);
   if (open) return open;
+  const corner = cornerPlay(w, p);
+  if (corner) return corner;
+  const run = midPlay(w, p);
+  if (run) return run;
   const m = flip(p.team), by = w.ball.y * m, team = squad(w, p.team), k = team.indexOf(p);
   const fx = p.homeX * m, back = p.role === 'LD' || p.role === 'RD';
   if (by < -GOAL.line && w.passTarget === null) {
@@ -318,6 +332,8 @@ function passOption(w: World, p: Player, foes: Player[]) {
   return pick && { mate: pick, score: best };
 }
 
+/** Tästä ylempää sivulle osoitettu syöttö kulkee maalin takaa (m keskiviivasta). */
+export const CORNER_PASS = 14;
 /** Kulma, jossa maalivahti ei ole. */
 export function pickCorner(w: World, team: Team): number {
   const k = w.players.find((q) => q.role === 'G' && q.team !== team)!, r = random(w);
@@ -369,6 +385,12 @@ function carrier(w: World, p: Player): Command {
   a.think = AI.think * (p.team === 'away' ? levelOf(w).think : 1);
   const r = random(w), d = Math.hypot(p.x, p.y - goal.y);
 
+  // Alas syötetty pallo vapaana olevalle pakille: lämäri paikaltaan
+  if (a.back) {
+    a.back = false;
+    if (y < -1 && d < 17 && near > 3 && clearance(foes, w.ball, goal) > 0.42 && random(w) < BACK.slap) { a.aim = pickCorner(w, p.team); a.stop = 0.7; return cmd; }
+  }
+
   // Laukaus
   const angle = Math.atan2(Math.abs(x), y + GOAL.line);
   if (d < AI.shootRange && angle < 1.15 && clearance(foes, w.ball, goal) > 0.42 && r < (d < 6 ? 0.42 : d < 11 ? 0.2 : 0.08)) {
@@ -383,6 +405,19 @@ function carrier(w: World, p: Player): Command {
   if (far && away > 12 && random(w) < AI.openRate && Math.min(...foes.map((f) => dist(f, far))) > 2.2) {
     const free = safety(foes, w.ball, far) > 0.5;
     if (free || (away > 18 && Math.min(...foes.map((f) => dist(f, far))) > 4)) { cmd.act = free ? 'passLow' : 'passHigh'; cmd.aim = unit({ x: far.x - w.ball.x, y: far.y - w.ball.y }); return cmd; }
+  }
+  // Keskialueelta juoksuun lähteneelle laiturille
+  const deep = midRunner(w, p.team), reach = deep ? dist(p, deep) : 0, room = deep ? Math.min(...foes.map((f) => dist(f, deep))) : 0;
+  if (deep && reach > 6 && room > 1.8 && random(w) < AI.openRate) {
+    const free = safety(foes, w.ball, deep) > 0.5;
+    if (free || (reach > 9 && room > 3)) { cmd.act = free ? 'passLow' : 'passHigh'; cmd.aim = unit({ x: deep.x - w.ball.x, y: deep.y - w.ball.y }); return cmd; }
+  }
+  // Kulmasta: laitaan nousseelle pakille, maalin eteen tai maalin takaa takakulmaan
+  if (CORNER.on && w.open[p.team].corner.on && random(w) < CORNER.pass * (near < 2.5 ? 2 : 1)) for (const job of ['front', 'point', 'far'] as const) {
+    const mate = cornerMate(w, p.team, job);
+    if (!mate || mate === p || Math.min(...foes.map((f) => dist(f, mate))) < 1.5) continue;
+    if (job === 'far' && y < -CORNER_PASS) { cmd.act = 'passLow'; cmd.aim = { x: Math.sign(mate.x - p.x), y: 0 }; return cmd; }
+    if (job !== 'far' && dist(p, mate) > 2.5 && clearance(foes, w.ball, mate) > 0.9) { cmd.act = 'passLow'; cmd.aim = unit({ x: mate.x - w.ball.x, y: mate.y - w.ball.y }); return cmd; }
   }
   const option = passOption(w, p, foes), q = random(w), pressed = near < 1.9;
   const toMate = option && { x: option.mate.x - p.x, y: option.mate.y - p.y };

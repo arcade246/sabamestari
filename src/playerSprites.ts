@@ -11,7 +11,8 @@ const W = 76, H = 74, OUTLINE = 0x14172b;
 
 export type Pose = 'idle' | 'run' | 'sprint' | 'sit' | 'goalie' | 'tackle' | 'down' | 'back' | 'bum' | 'kneel'; // down, back ja bum = kaatuneena vatsallaan, selällään ja istuallaan
 /** Mailan liike: kuljetus, lämärin nosto kolmessa vaiheessa ja saattoliikkeet. */
-export type Arm = 'carry' | 'load1' | 'load2' | 'load3' | 'press' | 'slap' | 'wrist' | 'pass' | 'poke' | 'hang' | 'up' | 'cheer' | 'guitar' | 'mop' | DekeArm; // hang ja up = ilman mailaa, cheer = tuuletus kädet ylhäällä
+export type Arm = 'carry' | 'load1' | 'load2' | 'load3' | 'press' | 'slap' | 'wrist' | 'pass' | 'poke' | 'hang' | 'up' | 'cheer' | 'guitar' | 'mop' | 'shake' | DekeArm; // shake = oikea käsi kättelyyn, maila vasemmassa.
+// // hang ja up = ilman mailaa, cheer = tuuletus kädet ylhäällä
 export type Dive = { side: 1 | -1; high: boolean } | null;
 /** staff = toimitsija, janitor = huoltomies. */
 export type Who = Team | 'ref' | 'staff' | 'janitor';
@@ -192,6 +193,10 @@ function render(spec: SpriteSpec): Canvas {
   }
   else if (arm === 'hang' || arm === 'up') {
     for (const s of [-1, 1]) hands[s] = arm === 'up' && s === 1 ? [0.1, 0.34, hipZ + 1.12] : [moving ? -s * Math.cos(ph) * 0.3 + 0.1 : 0.08, s * 0.32, hipZ + 0.02];
+  } else if (arm === 'shake') {
+    const pump = Math.sin(ph * 2) * 0.05;
+    if (!gear) { limb([0.05, -0.36, hipZ + 0.3], [0.7, -0.44, 0.08], 0.034, 0.034, kit.stick); limb([0.7, -0.44, 0.06], [0.95, -0.4, 0.06], 0.055, 0.05, kit.blade); }
+    hands[-1] = [0.12, -0.37, hipZ + 0.14]; hands[1] = [0.22, 0.62, hipZ + 0.32 + pump];
   } else if (gear) {
     // Maalivahdilla ei ole mailaa
     for (const s of [-1, 1]) hands[s] = arm === 'cheer' ? [0.1, s * 0.36, hipZ + 1.1 + (frame % 2) * 0.05] : [moving ? -s * Math.cos(ph) * 0.3 + 0.12 : 0.1, s * 0.34, hipZ + 0.02];

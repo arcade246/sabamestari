@@ -83,6 +83,7 @@ const turnPad = (c: Pad): Pad => ({
   controlled: slot(c.controlled), autoLines: c.autoLines, prev: { ...c.prev, x: -(c.prev.x ?? 0), y: -(c.prev.y ?? 0) }, spin: c.spin, stealTap: c.stealTap, tackleTap: c.tackleTap, kneel: c.kneel, guard: c.guard, switched: c.switched,
   hold: c.hold && { ...c.hold, aim: at(c.hold.aim) }, volley: c.volley && { ...c.volley, aim: at(c.volley.aim) }, glide: c.glide && { ...c.glide, from: c.glide.from && at(c.glide.from) },
   ready: c.ready && { ...c.ready, slot: slot(c.ready.slot), from: { ...c.ready.from, vx: -c.ready.from.vx, vy: -c.ready.from.vy }, hold: at(c.ready.hold) },
+  settle: c.settle && { ...c.settle, slot: slot(c.settle.slot), hold: at(c.settle.hold) },
 });
 /** Tilanne vieraan silmin: kenttä puoli kierrosta ympäri ja joukkueet päikseen. Hänkin on "koti" ja hyökkää ylöspäin. Vain piirtämistä varten. */
 export function turnWorld(w: World): World {

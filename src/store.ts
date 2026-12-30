@@ -26,13 +26,17 @@ export const SLOW = [0, 25, 40, 60];
 /** Äänenvoimakkuudet prosentteina. Mykistys on erikseen, jotta voimakkuus muistetaan. */
 export const VOLUMES = [25, 50, 75, 100];
 
+/** Yksittäisen ottelun halli: oma, vastustajan tai arvottu. */
+export type Venue = 'any' | 'home' | 'away';
+export const VENUES: { value: Venue; name: string }[] = [{ value: 'any', name: 'Arvotaan' }, { value: 'home', name: 'Kotihalli' }, { value: 'away', name: 'Vastustajan halli' }];
+
 export type Store = {
   version: number; // 2 = aloituksen laskurin oletus lyheni 5 sekunnista 2 sekuntiin
   times: Times; volume: number; muted: boolean; slow: number; fast: boolean; shown: number; keys: Keys;
-  floor: number; board: number; ads: boolean; autoLines: boolean; help: boolean; stats: boolean; // stats = pelaajatilastot näkyvät ottelussa
+  floor: number; /* kotihallin lattia */ board: number; ads: boolean; autoLines: boolean; help: boolean; stats: boolean; // stats = pelaajatilastot näkyvät ottelussa
   setup: boolean; // ensimmäisen käynnistyksen joukkuevalinnat on tehty
  
-  level: Level; minutes: number; practice: boolean; rival: number; // rival -1 = arvotaan
+  level: Level; minutes: number; practice: boolean; rival: number; venue: Venue; // rival -1 = arvotaan
   name: string; kit: Kit; roster: Card[]; rivals: Card[][]; // oman joukkueen ja vastustajien pelaajakortit
   drill: DrillSetup; // viimeksi valittu harjoitus
   seasons: Record<Kind, Season | null>;
@@ -53,7 +57,7 @@ export function cleanStore(v: unknown): Store {
     version: 2, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, keys: cleanKeys(s.keys),
     floor: int(s.floor, 0, 0, 4), board: int(s.board, 0, 0, 3), ads: ADS && s.ads === true, autoLines: s.autoLines !== false, help: s.help === true, stats: s.stats !== false,
     setup: typeof s.setup === 'boolean' ? s.setup : owned(s),
-    level: LEVEL_IDS.includes(s.level!) ? s.level! : 'normal', minutes: int(s.minutes, 2, 1, 3), practice: s.practice === true, rival: int(s.rival, -1, -1, 14),
+    level: LEVEL_IDS.includes(s.level!) ? s.level! : 'normal', minutes: int(s.minutes, 2, 1, 3), practice: s.practice === true, rival: int(s.rival, -1, -1, 14), venue: VENUES.some((v) => v.value === s.venue) ? s.venue! : 'any',
     name: cleanName(s.name), kit: cleanKit(s.kit ?? HOME_KIT),
     roster: cleanRoster(s.roster, -1), rivals: RIVALS.map((_, i) => cleanRoster(Array.isArray(s.rivals) ? s.rivals[i] : null, i)),
     drill: cleanDrill(s.drill),

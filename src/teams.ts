@@ -1,7 +1,8 @@
 // Joukkueet ja peliasut.
 export type Pattern = 'plain' | 'hoops' | 'stripes' | 'band' | 'sash' | 'halves' | 'quarters';
 export type Kit = { pattern: Pattern; wide: boolean; jersey: number; second: number; sleeves: number; shorts: number; socks: number };
-export type Club = { name: string; kit: Kit; rating: number };
+/** floor = kotihallin lattia, FLOORS-listan indeksi. */
+export type Club = { name: string; kit: Kit; rating: number; floor: number };
 
 export const PATTERNS: { id: Pattern; name: string }[] = [
   { id: 'plain', name: 'Kokovärinen' }, { id: 'hoops', name: 'Vaakaraidat' }, { id: 'stripes', name: 'Pystyraidat' },
@@ -33,23 +34,23 @@ export const PRESETS: { name: string; kit: Kit }[] = [
 /** Ensimmäisen käynnistyksen vaihtoehdot: neljä eri kuviota ja väriä. */
 export const STARTERS = ['Klassikko', 'Ampiainen', 'Perinne', 'Liila'].map((n) => PRESETS.find((p) => p.name === n)!);
 
-/** Keksityt vastustajat. rating 0-1. */
+/** Keksityt vastustajat. rating 0-1. Hallit ovat vakioita: yksi oranssi, yksi violetti, muutama harmaa ja loput sinisiä. */
 export const RIVALS: Club[] = [
-  { name: 'Kuusiniemen Karhut', rating: 0.85, kit: kit('plain', true, 0x7a4a2a, 0xf5d23c, 0x7a4a2a, 0x20242e, 0xf5d23c) },
-  { name: 'Hallavuoren Haukat', rating: 0.8, kit: kit('hoops', true, 0x20356e, 0x9aa3b5, 0x20356e, 0x20356e, 0x9aa3b5) },
-  { name: 'Rantaperän Raju', rating: 0.72, kit: kit('stripes', false, 0x3fc0c8, 0xffffff, 0x3fc0c8, 0xffffff, 0x3fc0c8) },
-  { name: 'Tervalammen Tuli', rating: 0.68, kit: kit('sash', true, 0x20242e, 0xf07a28, 0xf07a28, 0x20242e, 0xf07a28) },
-  { name: 'Pohjolan Pyry', rating: 0.65, kit: AWAY_KIT },
-  { name: 'Suokylän Sudet', rating: 0.6, kit: kit('halves', true, 0x9aa3b5, 0x20242e, 0x9aa3b5, 0x20242e, 0x9aa3b5) },
-  { name: 'Vihervaaran Veto', rating: 0.55, kit: kit('hoops', false, 0x2c8a57, 0xffffff, 0x2c8a57, 0xffffff, 0x2c8a57) },
-  { name: 'Kivikosken Kiri', rating: 0.5, kit: kit('band', true, 0xf5d23c, 0x2f7fe0, 0xf5d23c, 0x2f7fe0, 0xf5d23c) },
-  { name: 'Lahdenpohjan Lokit', rating: 0.48, kit: kit('stripes', true, 0xffffff, 0x2f7fe0, 0xffffff, 0x2f7fe0, 0xffffff) },
-  { name: 'Myllymäen Myrsky', rating: 0.45, kit: kit('plain', true, 0x6b46b0, 0xf5d23c, 0xf5d23c, 0x6b46b0, 0xf5d23c) },
-  { name: 'Puistolinnan Puhti', rating: 0.4, kit: kit('quarters', true, 0xe86aa6, 0xffffff, 0xe86aa6, 0x20242e, 0xe86aa6) },
-  { name: 'Saunasaaren Seitti', rating: 0.35, kit: kit('stripes', false, 0x8c1f3a, 0x20242e, 0x8c1f3a, 0x20242e, 0x8c1f3a) },
-  { name: 'Orapihlan Oravat', rating: 0.3, kit: kit('plain', true, 0xf07a28, 0xffffff, 0xffffff, 0xffffff, 0xf07a28) },
-  { name: 'Niittykulman Nopsa', rating: 0.25, kit: kit('sash', false, 0x9ad14b, 0x20356e, 0x9ad14b, 0x20356e, 0x9ad14b) },
-  { name: 'Hiekkaharjun Hurjat', rating: 0.2, kit: kit('quarters', true, 0xf5d23c, 0x8c1f3a, 0x8c1f3a, 0x8c1f3a, 0xf5d23c) },
+  { name: 'Kuusiniemen Karhut', rating: 0.85, floor: 0, kit: kit('plain', true, 0x7a4a2a, 0xf5d23c, 0x7a4a2a, 0x20242e, 0xf5d23c) },
+  { name: 'Hallavuoren Haukat', rating: 0.8, floor: 0, kit: kit('hoops', true, 0x20356e, 0x9aa3b5, 0x20356e, 0x20356e, 0x9aa3b5) },
+  { name: 'Rantaperän Raju', rating: 0.72, floor: 0, kit: kit('stripes', false, 0x3fc0c8, 0xffffff, 0x3fc0c8, 0xffffff, 0x3fc0c8) },
+  { name: 'Tervalammen Tuli', rating: 0.68, floor: 3, kit: kit('sash', true, 0x20242e, 0xf07a28, 0xf07a28, 0x20242e, 0xf07a28) },
+  { name: 'Pohjolan Pyry', rating: 0.65, floor: 2, kit: AWAY_KIT },
+  { name: 'Suokylän Sudet', rating: 0.6, floor: 0, kit: kit('halves', true, 0x9aa3b5, 0x20242e, 0x9aa3b5, 0x20242e, 0x9aa3b5) },
+  { name: 'Vihervaaran Veto', rating: 0.55, floor: 0, kit: kit('hoops', false, 0x2c8a57, 0xffffff, 0x2c8a57, 0xffffff, 0x2c8a57) },
+  { name: 'Kivikosken Kiri', rating: 0.5, floor: 2, kit: kit('band', true, 0xf5d23c, 0x2f7fe0, 0xf5d23c, 0x2f7fe0, 0xf5d23c) },
+  { name: 'Lahdenpohjan Lokit', rating: 0.48, floor: 0, kit: kit('stripes', true, 0xffffff, 0x2f7fe0, 0xffffff, 0x2f7fe0, 0xffffff) },
+  { name: 'Myllymäen Myrsky', rating: 0.45, floor: 0, kit: kit('plain', true, 0x6b46b0, 0xf5d23c, 0xf5d23c, 0x6b46b0, 0xf5d23c) },
+  { name: 'Puistolinnan Puhti', rating: 0.4, floor: 4, kit: kit('quarters', true, 0xe86aa6, 0xffffff, 0xe86aa6, 0x20242e, 0xe86aa6) },
+  { name: 'Saunasaaren Seitti', rating: 0.35, floor: 0, kit: kit('stripes', false, 0x8c1f3a, 0x20242e, 0x8c1f3a, 0x20242e, 0x8c1f3a) },
+  { name: 'Orapihlan Oravat', rating: 0.3, floor: 0, kit: kit('plain', true, 0xf07a28, 0xffffff, 0xffffff, 0xffffff, 0xf07a28) },
+  { name: 'Niittykulman Nopsa', rating: 0.25, floor: 0, kit: kit('sash', false, 0x9ad14b, 0x20356e, 0x9ad14b, 0x20356e, 0x9ad14b) },
+  { name: 'Hiekkaharjun Hurjat', rating: 0.2, floor: 2, kit: kit('quarters', true, 0xf5d23c, 0x8c1f3a, 0x8c1f3a, 0x8c1f3a, 0xf5d23c) },
 ];
 
 const rgb = (c: number) => [c >> 16, (c >> 8) & 255, c & 255];

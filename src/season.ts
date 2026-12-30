@@ -17,12 +17,17 @@ export const FORMATS: Format[] = [
   { id: 'sarja12', kind: 'league', name: 'Pitkä sarja', info: '12 joukkuetta, 11 ottelua', groups: 1, size: 12, legs: 1, knockout: 0 },
 ];
 
-export type Fixture = { a: number; b: number; ga: number | null; gb: number | null; extra: boolean }; // extra = ratkesi jatkoajalla
+export type Fixture = { a: number; b: number; ga: number | null; gb: number | null; extra: boolean; sim?: boolean }; // extra = ratkesi jatkoajalla, sim = oma ottelu simuloitiin
+/** Pelaajan ottelut, maalit ja syötöt. Pelaajat ovat korttien järjestyksessä (PLACES). */
+export type Tally = [games: number, goals: number, assists: number];
+/** Pelatun ottelun maalit ja syötöt korttien järjestyksessä. */
+export type Lines = [goals: number, assists: number][];
 export type Round = { name: string; knockout: boolean; games: Fixture[] };
 /** teams: joukkueiden indeksit RIVALS-listassa, oma joukkue on -1 ja aina ensimmäisenä. */
 export type Season = {
   format: string; level: Level; minutes: number; seed: number; teams: number[]; groups: number[][];
   rounds: Round[]; round: number; winner: number | null;
+  scorers: Tally[][]; since: number; // pistepörssi joukkueittain ja kierros, josta alkaen se on laskettu
 };
 export type Row = { team: number; played: number; won: number; drawn: number; lost: number; gf: number; ga: number; points: number };
 
@@ -59,8 +64,9 @@ function roundRobin(ids: number[], legs: number): Fixture[][] {
 
 export function createSeason(formatId: string, level: Level, minutes: number, seed: number): Season {
   const f = FORMATS.find((q) => q.id === formatId)!, count = Math.max(1, f.groups) * f.size;
-  const s: Season = { format: f.id, level, minutes, seed: seed | 0, teams: [-1], groups: [], rounds: [], round: 0, winner: null };
+  const s: Season = { format: f.id, level, minutes, seed: seed | 0, teams: [-1], groups: [], rounds: [], round: 0, winner: null, scorers: [], since: 0 };
   s.teams.push(...shuffle(s, RIVALS.map((_, i) => i)).slice(0, count - 1));
+  s.scorers = blank(s);
   const order = shuffle(s, s.teams.map((_, i) => i));
   if (!f.groups) { s.rounds.push(knockout(order)); return s; }
   for (let g = 0; g < f.groups; g++) s.groups.push(order.slice(g * f.size, (g + 1) * f.size));
@@ -80,10 +86,56 @@ function goals(s: Season, mean: number): number { // Poisson-jakauma
   while (p > l && k < 15) { p *= rnd(s); k++; }
   return k;
 }
+/** Ottelun vauhti: keskiarvo 1. Osa otteluista on maalijuhlia ja osa tiukkoja vääntöjä, joten maalimäärä vaihtelee enemmän kuin pelkällä sattumalla. */
+function tempo(s: Season): number {
+  const spread = 0.36, normal = Math.sqrt(-2 * Math.log(1 - rnd(s))) * Math.cos(2 * Math.PI * rnd(s));
+  return Math.exp(normal * spread - (spread * spread) / 2);
+}
 function simulate(s: Season, f: Fixture, ko: boolean) {
-  const d = rating(s, f.a) - rating(s, f.b);
-  f.ga = goals(s, Math.max(0.8, 4 + d * 4)); f.gb = goals(s, Math.max(0.8, 4 - d * 4));
+  const d = rating(s, f.a) - rating(s, f.b), t = tempo(s);
+  f.extra = false;
+  f.ga = goals(s, Math.max(0.8, 4 + d * 4) * t); f.gb = goals(s, Math.max(0.8, 4 - d * 4) * t);
   if (ko && f.ga === f.gb) { f.extra = true; if (rnd(s) < 0.5 + d * 0.4) f.ga++; else f.gb++; }
+}
+
+// ---------- Pistepörssi ----------
+const PLAYERS = 11, KEEPER = 5;
+const blank = (s: Season): Tally[][] => s.teams.map(() => Array.from({ length: PLAYERS }, (): Tally => [0, 0, 0]));
+/** Sarjassa pörssiin lasketaan runkosarja, turnauksessa kaikki ottelut. */
+const counts = (s: Season, r: Round) => formatOf(s).kind === 'cup' || !r.knockout;
+const FORWARDS = [0, 1, 2, 6, 7, 8];
+/** Joukkueen kaksi tähteä. Vastustajilla aina samat, omassa joukkueessa pörssin kaksi parasta. */
+export function starsOf(s: Season, team: number): [number, number] {
+  const id = s.teams[team];
+  if (id >= 0) return [id % 3, [(id + 1) % 3, 6 + (id % 3)][id % 2]];
+  const best = s.scorers[team].map((t, i) => ({ i, p: t[1] + t[2], g: t[1] })).filter((q) => q.i !== KEEPER && q.p > 0).sort((a, b) => b.p - a.p || b.g - a.g).map((q) => q.i);
+  const [a, b] = [...best, ...[1, 0, 2].filter((i) => !best.includes(i))];
+  return [a, b];
+}
+function pick(s: Season, weights: number[]): number {
+  let r = rnd(s) * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < weights.length; i++) if ((r -= weights[i]) < 0) return i;
+  return weights.length - 1;
+}
+/** Arvo simuloidun ottelun tekijät ja syöttäjät. */
+function drawLines(s: Season, team: number, count: number): Lines {
+  const [first, second] = starsOf(s, team), lines = Array.from({ length: PLAYERS }, (): [number, number] => [0, 0]);
+  const weigh = (star: number, next: number, forward: number, back: number, keeper: number) => lines.map((_, i) => (i === first ? star : i === second ? next : i === KEEPER ? keeper : FORWARDS.includes(i) ? forward : back));
+  const score = weigh(23, 17, 10.5, 4.5, 0), assist = weigh(18, 18, 10, 6.5, 0.7);
+  for (let k = 0; k < count; k++) {
+    const by = pick(s, score); lines[by][0]++;
+    if (rnd(s) < 0.75) lines[pick(s, assist.map((v, i) => (i === by ? 0 : v)))][1]++;
+  }
+  return lines;
+}
+function tally(s: Season, team: number, lines: Lines) {
+  s.scorers[team].forEach((t, i) => { t[0]++; t[1] += lines[i]?.[0] ?? 0; t[2] += lines[i]?.[1] ?? 0; });
+}
+export type Scorer = { team: number; slot: number; games: number; goals: number; assists: number; points: number };
+/** Pistepörssi parhaasta alkaen: koko sarja tai yksi joukkue. */
+export function scorers(s: Season, team?: number): Scorer[] {
+  return s.scorers.flatMap((list, t) => (team !== undefined && t !== team ? [] : list.map(([games, goals, assists], slot) => ({ team: t, slot, games, goals, assists, points: goals + assists }))))
+    .sort((a, b) => b.points - a.points || b.goals - a.goals || a.games - b.games || a.team - b.team || a.slot - b.slot);
 }
 
 const winnerOf = (f: Fixture) => (f.ga! > f.gb! ? f.a : f.b);
@@ -105,15 +157,39 @@ export function table(s: Season, group: number): Row[] {
   return [...rows.values()].sort((p, q) => q.points - p.points || q.gf - q.ga - (p.gf - p.ga) || q.gf - p.gf || p.team - q.team);
 }
 
-/** Kirjaa oman ottelun ja pelaa muut kierroksen ottelut. Jos oma joukkue ei jatka, loput kierrokset ratkeavat heti. */
-export function recordGame(s: Season, mine: number, theirs: number, extra = false) {
+/** Oman ottelun simuloinnin voittomahdollisuus vastustajan tason mukaan: 35 % heikointa ja 15 % parasta vastaan. */
+export function winChance(s: Season, f: Fixture): number {
+  const all = RIVALS.map((r) => r.rating), low = Math.min(...all), high = Math.max(...all);
+  return 0.35 - (0.2 * (rating(s, opponentOf(f)) - low)) / (high - low);
+}
+const DRAW = 0.2; // tasapelin osuus simuloidussa sarjaottelussa
+/** Simuloi oma ottelu: ensin lopputulos, sitten siihen sopivat lukemat. Palauttaa ottelun. */
+export function simulateMine(s: Season): Fixture | null {
+  const f = myGame(s);
+  if (!f) return null;
+  const ko = s.rounds[s.round].knockout, win = winChance(s, f), r = rnd(s), want = r < win ? 1 : !ko && r < win + DRAW ? 0 : -1;
+  const got = () => Math.sign(f.a === 0 ? f.ga! - f.gb! : f.gb! - f.ga!);
+  for (let k = 0; k < 500; k++) { simulate(s, f, ko); if (got() === want) break; }
+  if (got() !== want) { const mine = want + 3; [f.ga, f.gb] = f.a === 0 ? [mine, 3] : [3, mine]; f.extra = false; }
+  const [mine, theirs] = f.a === 0 ? [f.ga!, f.gb!] : [f.gb!, f.ga!], extra = f.extra;
+  f.ga = f.gb = null; f.sim = true;
+  recordGame(s, mine, theirs, extra);
+  return f;
+}
+
+/** Kirjaa oman ottelun ja pelaa muut kierroksen ottelut. Jos oma joukkue ei jatka, loput kierrokset ratkeavat heti. lines = pelatun ottelun tekijät, simuloidussa ne arvotaan. */
+export function recordGame(s: Season, mine: number, theirs: number, extra = false, lines?: { mine: Lines; theirs: Lines }) {
   const f = myGame(s);
   if (!f) return;
   if (s.rounds[s.round].knockout && mine === theirs) throw new Error('pudotuspeli ei voi päättyä tasan');
   [f.ga, f.gb] = f.a === 0 ? [mine, theirs] : [theirs, mine]; f.extra = extra;
+  if (counts(s, s.rounds[s.round])) { tally(s, 0, lines?.mine ?? drawLines(s, 0, mine)); tally(s, opponentOf(f), lines?.theirs ?? drawLines(s, opponentOf(f), theirs)); }
   do {
     const r = s.rounds[s.round];
-    for (const g of r.games) if (g.ga === null) simulate(s, g, r.knockout);
+    for (const g of r.games) if (g.ga === null) {
+      simulate(s, g, r.knockout);
+      if (counts(s, r)) { tally(s, g.a, drawLines(s, g.a, g.ga!)); tally(s, g.b, drawLines(s, g.b, g.gb!)); }
+    }
     advance(s);
   } while (s.winner === null && !myGame(s));
 }
@@ -143,6 +219,9 @@ export function cleanSeason(v: unknown): Season | null {
     if (s.teams[0] !== -1 || !s.teams.slice(1).every((t) => RIVALS[t]) || !s.rounds[s.round] || !Number.isInteger(s.seed)) return null;
     if (!s.rounds.every((r) => r.games.every((f) => s.teams[f.a] !== undefined && s.teams[f.b] !== undefined))) return null;
     s.groups.forEach((_, g) => table(s, g));
+    const count = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
+    // Vanhemmasta tallennuksesta tekijät puuttuvat: pörssi alkaa seuraavasta kierroksesta
+    if (!Array.isArray(s.scorers) || s.scorers.length !== s.teams.length || !count(s.since) || !s.scorers.every((t) => Array.isArray(t) && t.length === PLAYERS && t.every((q) => Array.isArray(q) && q.length === 3 && q.every(count)))) { s.scorers = blank(s); s.since = s.round; }
     return s;
   } catch { return null; }
 }

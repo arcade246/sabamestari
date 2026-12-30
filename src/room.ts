@@ -3,11 +3,12 @@ import { DT, LEVELS, defaultRules, type Input, type Level, type Team, type World
 import { createDuel, doneWatching, leaveDuel, pauseDuel, readyDuel, resumeDuel, returnDuel, running, stepDuel, turned, type Duel } from './duel.ts';
 import { cleanRoster, type Card } from './players.ts';
 import { SPEED_IDS, SLOW } from './store.ts';
+import { FLOORS } from './config.ts';
 import { awayKit, cleanKit, type Kit } from './teams.ts';
 
 /** Yhden selaimen yhteys. backlog = lähettämättä olevat tavut. */
 export type Link = { send: (text: string) => void; backlog: () => number; close: () => void };
-export type ClientMsg = { t: 'join'; token: string | null; name: string; kit: Kit; cards: Card[]; autoLines: boolean; options: Options } | { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'lobby' } | { t: 'in'; i: Input } | { t: 'lines'; on: boolean }
+export type ClientMsg = { t: 'join'; token: string | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; options: Options } | { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'lobby' } | { t: 'in'; i: Input } | { t: 'lines'; on: boolean }
   | { t: 'pause' } | { t: 'resume' } | { t: 'ready' } | { t: 'watched'; skip: boolean } | { t: 'quit' };
 /** Ottelun luojan valinnat. level muuttaa vain nopeutta, slow = maalin hidastus prosentteina (0 = pois), fast = nopeat vedot. */
 export type Options = { level: Level; minutes: number; slow: number; fast: boolean };
@@ -16,13 +17,13 @@ type Person = { name: string; kit: Kit; ok: boolean };
 export type Lobby = { host: boolean; me: Person; foe: Person | null; options: Options; urls: string[]; left: boolean };
 export type Status = { paused: Team | null; gone: Record<Team, boolean>; ready: Record<Team, boolean> };
 export type ServerMsg = { t: 'hello'; team: Team; token: string } | ({ t: 'lobby' } & Lobby)
-  | { t: 'match'; names: Record<Team, string>; kits: Record<Team, Kit>; cards: Record<Team, Card[]>; slow: number }
+  | { t: 'match'; names: Record<Team, string>; kits: Record<Team, Kit>; cards: Record<Team, Card[]>; slow: number; floor: number }
   | ({ t: 'state'; w: World } & Status) | { t: 'full' };
 
 /** free = paikan voi ottaa uusi pelaaja, kun yhteys on ollut poikki näin kauan, empty = tyhjä huone nollataan, beat = lepotilan lähetysväli (s). */
 export const ROOM = { free: 20, empty: 30, beat: 0.5, backlog: 100_000, queue: 30 };
 const IDLE: Input = { x: 0, y: 0, sprint: false };
-type Seat = { token: string; link: Link | null; name: string; kit: Kit; cards: Card[]; autoLines: boolean; ok: boolean; queue: Input[]; last: Input; away: number };
+type Seat = { token: string; link: Link | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; ok: boolean; queue: Input[]; last: Input; away: number };
 const TEAMS: Team[] = ['home', 'away'];
 const other = (t: Team): Team => (t === 'home' ? 'away' : 'home');
 
@@ -96,7 +97,7 @@ export class Room {
     if (!this.seats.home && !this.seats.away) this.options = cleanOptions(m.options, this.options);
     const team = mine ?? TEAMS.find((t) => !this.seats[t])!;
     if (mine) this.seats[mine]!.link = link;
-    else this.seats[team] = { token: this.newToken(), link, name: title(m.name), kit: cleanKit(m.kit), cards: cleanRoster(m.cards, -1), autoLines: m.autoLines !== false, ok: false, queue: [], last: IDLE, away: 0 };
+    else this.seats[team] = { token: this.newToken(), link, name: title(m.name), kit: cleanKit(m.kit), cards: cleanRoster(m.cards, -1), floor: FLOORS[m.floor as number] ? (m.floor as number) : 0, autoLines: m.autoLines !== false, ok: false, queue: [], last: IDLE, away: 0 };
     const seat = this.seats[team]!; seat.away = 0;
     this.say(team, { t: 'hello', team, token: seat.token });
     if (this.duel) { returnDuel(this.duel, team); this.announce(team); this.dirty = true; } else this.lobby();
@@ -121,7 +122,7 @@ export class Room {
   private announce(only?: Team) {
     const d = this.duel!, { home, away } = this.seats, same = home!.name === away!.name;
     // Samannimiset joukkueet: kumpikin näkee toisen vastustajana
-    for (const t of only ? [only] : TEAMS) this.say(t, { t: 'match', kits: d.kits, cards: { home: home!.cards, away: away!.cards }, slow: this.options.slow,
+    for (const t of only ? [only] : TEAMS) this.say(t, { t: 'match', kits: d.kits, cards: { home: home!.cards, away: away!.cards }, slow: this.options.slow, floor: home!.floor, // pelataan ottelun luojan hallissa
       names: { home: same && t === 'away' ? 'Vastustaja' : home!.name, away: same && t === 'home' ? 'Vastustaja' : away!.name } });
   }
 

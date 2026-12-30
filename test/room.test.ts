@@ -14,7 +14,8 @@ type Got = { t: string; [k: string]: any };
 function client(room: Room, name: string, token: string | null = null, options = {}) {
   const got: Got[] = [], c = { got, closed: false, full: 0, link: null as unknown as Link, send: (m: unknown) => room.message(c.link, typeof m === 'string' ? m : JSON.stringify(m)), last: (t: string) => got.findLast((m) => m.t === t) };
   c.link = { send: (s) => { got.push(JSON.parse(s)); }, backlog: () => c.full, close: () => { c.closed = true; } };
-  c.send({ t: 'join', token, name, kit: HOME_KIT, cards: defaultRoster(-1), autoLines: true, options });
+  c.send({ t: 'join', token, name, kit: HOME_KIT, cards: defaultRoster(-1), floor: (room as any).seats.home ? 3 : 4, // luojalla violetti
+    autoLines: true, options });
   return c;
 }
 let n = 0;
@@ -28,7 +29,7 @@ test('kaksi pelaajaa: ottelu alkaa kun molemmat ovat valmiita, kolmas ei mahdu, 
   const r = room(), a = client(r, 'Koti'); assert.equal(a.last('hello')!.team, 'home'); assert.equal(a.last('lobby')!.foe, null); ok(a); go(r, 1); assert.equal(a.last('state'), undefined);
   const b = client(r, 'Koti'), c = client(r, 'Kolmas'); assert.equal(b.last('hello')!.team, 'away'); assert.ok(c.last('full')); assert.ok(c.closed); go(r, 1); assert.equal(r.duel, null);
   assert.deepEqual([a.last('lobby')!.me.ok, a.last('lobby')!.foe.ok], [false, false], 'yksin kuittaus ei jää voimaan'); ok(b); assert.equal(r.duel, null); ok(a);
-  assert.notEqual(a.last('match')!.names.home, a.last('match')!.names.away); assert.notDeepEqual(a.last('match')!.kits.home, a.last('match')!.kits.away);
+  assert.deepEqual([a.last('match')!.floor, b.last('match')!.floor], [4, 4], 'pelataan luojan hallissa'); assert.notEqual(a.last('match')!.names.home, a.last('match')!.names.away); assert.notDeepEqual(a.last('match')!.kits.home, a.last('match')!.kits.away);
   go(r, 1); assert.deepEqual(a.last('state'), b.last('state')); const s = a.got.filter((m) => m.t === 'state').length; assert.ok(s > 50 && s <= 62, `${s}`);
   assert.equal(JSON.stringify(a.got).includes('seed'), false); assert.ok(!JSON.stringify(b.got).includes(a.last('hello')!.token), 'toisen avain ei vuoda');
   const size = JSON.stringify(a.last('state')).length; console.log('tilanteen koko', size); assert.ok(size < 12000);
@@ -88,7 +89,7 @@ test('selaimen yhteys: molemmat näkevät itsensä alhaalla, liike on tasaista j
   Object.defineProperty(g, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => stores[who].get(k) ?? null, setItem: (k: string, v: string) => stores[who].set(k, v), removeItem: (k: string) => stores[who].delete(k) } });
   try {
     const phases: Phase[][] = [[], []], lobbies: any[] = [], state: World[] = [], kits: any[] = [];
-    const nets = [0, 1].map((i) => { who = i; const net = new Net('ws://x', () => ({ name: `P${i}`, kit: HOME_KIT, cards: defaultRoster(-1), autoLines: true, options: { level: 'normal', minutes: 2, slow: 40 } }), createWorld(), { phase: (p) => phases[i].push(p), match: (m) => { kits[i] = m; }, state: (w) => { state[i] = w; }, lobby: (l) => { lobbies[i] = l; }, full: () => assert.fail('täynnä') }); socks[i].onopen(); return net; });
+    const nets = [0, 1].map((i) => { who = i; const net = new Net('ws://x', () => ({ name: `P${i}`, kit: HOME_KIT, cards: defaultRoster(-1), floor: 0, autoLines: true, options: { level: 'normal', minutes: 2, slow: 40 } }), createWorld(), { phase: (p) => phases[i].push(p), match: (m) => { kits[i] = m; }, state: (w) => { state[i] = w; }, lobby: (l) => { lobbies[i] = l; }, full: () => assert.fail('täynnä') }); socks[i].onopen(); return net; });
     for (const x of nets) x.send({ t: 'ok', on: true });
     assert.deepEqual(phases, [['lobby', 'live'], ['lobby', 'live']]); assert.equal(kits[0].names.home, 'P0'); assert.equal(kits[1].names.home, 'P1'); assert.deepEqual(kits[0].kits.home, kits[1].kits.away);
     const w = r.duel!.world; w.draw = null; w.ball.x = 6; w.ball.y = 3;
