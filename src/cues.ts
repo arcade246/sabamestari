@@ -4,7 +4,7 @@ import { partyOf, starGap } from './party.ts';
 import type { World } from './sim.ts';
 
 export type CueId = 'fire' | 'touch' | 'board' | 'floor' | 'post' | 'save' | 'block' | 'tackle' | 'steal' | 'fall' | 'birds' | 'whistle' | 'long' | 'horn' | 'end' | 'roar' | 'groan' | 'ooh'
-  | 'riff' | 'slide' | 'heap' | 'mop' | 'slowmo' | 'click';
+  | 'riff' | 'fanfare' | 'slide' | 'heap' | 'mop' | 'slowmo' | 'click';
 export type Cue = { id: CueId; vol: number; x: number }; // x = -1 vasen, 1 oikea
 type Seen = { time: number; owner: number | null; kind: string; vx: number; vy: number; vz: number; down: boolean[]; event: string; stage: string; rest: boolean; over: boolean; party: number };
 const clamp = (v: number) => Math.max(0, Math.min(1, v));

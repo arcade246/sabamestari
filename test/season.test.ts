@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FORMATS, cleanSeason, createSeason, formatOf, myGame, recordGame, table } from '../src/season.ts';
+import { FORMATS, bracket, winnerOf, cleanSeason, createSeason, formatOf, myGame, recordGame, table } from '../src/season.ts';
 import { cleanStore, defaultTimes, rulesFor } from '../src/store.ts';
 import { DEFAULT_KEYS, bind, cleanKeys } from '../src/keys.ts';
 import { defaultRules } from '../src/sim.ts';
@@ -71,4 +71,21 @@ test('tuomarin asu erottuu molemmista joukkueista ja on tavallisesti keltainen',
   console.log('tuomarin asut', JSON.stringify([...used].map(([c, n]) => [c.toString(16), n])));
   assert.equal(refereeKit(HOME_KIT, RIVALS[0].kit), REF_KITS[0]);
   for (const name of ['Kivikosken Kiri', 'Hiekkaharjun Hurjat']) assert.notEqual(refereeKit(HOME_KIT, RIVALS.find((r) => r.name === name)!.kit), REF_KITS[0]);
+});
+
+test('turnauskaavio: ottelut jatkuvat oikeaan paikkaan ja oma reitti kulkee katkeamatta loppuun', () => {
+  for (const f of FORMATS.filter((q) => q.kind === 'cup')) for (let seed = 1; seed <= 20; seed++) {
+    const s = createSeason(f.id, 'normal', 2, seed * 577), size = f.knockout / 2, wins = seed % 5; let n = 0;
+    for (;;) {
+      const tree = bracket(s), game = myGame(s); assert.deepEqual(tree.map((r) => r.cells.length), Array.from({ length: Math.log2(f.knockout) }, (_, i) => size >> i)); assert.equal(tree.at(-1)!.name, 'Loppuottelu');
+      tree.forEach((r, i) => { assert.ok(r.cells.filter((c) => c.mine).length <= 1);
+        r.cells.forEach((c, k) => { if (i && c.game) assert.deepEqual([c.a.team, c.b.team], [k * 2, k * 2 + 1].map((q) => winnerOf(tree[i - 1].cells[q].game!))); if (!i && !c.game) assert.ok(c.a.from && c.b.from && c.a.from[0] !== c.b.from[0]); }); });
+      const way = tree.map((r) => r.cells.find((c) => c.mine)?.mine ?? null), at = tree.map((r) => r.cells.findIndex((c) => c.mine));
+      at.forEach((k, i) => { if (i && k >= 0 && at[i - 1] >= 0) assert.equal(k, at[i - 1] >> 1); });
+      if (game && s.rounds[s.round].knockout) { assert.equal(way.filter((q) => q === 'next').length, 1); assert.ok(!way.includes(null)); assert.equal(tree.flatMap((r) => r.cells).find((c) => c.mine === 'next')!.game, game); }
+      else if (game) assert.ok(way.every((q) => q === null) || way.every((q) => q === 'ahead'));
+      if (!game) { assert.ok(!way.includes('ahead') && !way.includes('next')); if (s.winner === 0) assert.ok(way.every((q) => q === 'past')); break; }
+      if (n++ < wins + (f.groups ? 2 : 0)) recordGame(s, 6, 1); else recordGame(s, 1, 6);
+    }
+  }
 });

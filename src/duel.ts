@@ -5,7 +5,7 @@ import { awayKit, type Kit } from './teams.ts';
 
 export type Side = { name: string; kit: Kit; numbers: number[]; autoLines: boolean };
 /** level muuttaa vain pelin nopeutta, slow = maalin hidastus prosentteina (0 = ei hidastusta). */
-export type DuelSetup = { level: Level; rules: Rules; slow: number; fast: boolean };
+export type DuelSetup = { level: Level; rules: Rules; slow: number; fast: boolean; extra: boolean }; // extra = tasapelistä jatkoaika ja rangaistuslaukaukset
 export type Duel = {
   world: World; setup: DuelSetup; sides: Record<Team, Side>; kits: Record<Team, Kit>;
   paused: Team | null;              // kumpi pysäytti pelin
@@ -19,7 +19,7 @@ const both = (v: boolean): Record<Team, boolean> => ({ home: v, away: v });
 export const DUEL = { watch: 15 };
 
 export function createDuel(home: Side, away: Side, setup: Partial<DuelSetup> = {}, seed = 1 + Math.floor(Math.random() * 2147483000)): Duel {
-  const d: Duel = { world: createWorld(), setup: { level: 'hard', rules: defaultRules(2), slow: 40, fast: true, ...setup }, sides: { home, away }, kits: { home: home.kit, away: awayKit(home.kit, away.kit) },
+  const d: Duel = { world: createWorld(), setup: { level: 'hard', rules: defaultRules(2), slow: 40, fast: true, extra: true, ...setup }, sides: { home, away }, kits: { home: home.kit, away: awayKit(home.kit, away.kit) },
     paused: null, gone: both(false), ready: both(false), watching: both(false), skipped: both(false), watched: 0, seenGoal: -1 };
   d.world.seed = seed;
   startMatch(d);
@@ -28,7 +28,7 @@ export function createDuel(home: Side, away: Side, setup: Partial<DuelSetup> = {
 function startMatch(d: Duel) {
   const { home, away } = d.sides;
   d.world.autopilot = false; d.world.autoLines = home.autoLines; d.world.shotSpeed = d.setup.fast ? QUICK.speed : 1;
-  newGame(d.world, true, { level: d.setup.level, rules: d.setup.rules, numbers: { home: home.numbers, away: away.numbers }, guest: { autoLines: away.autoLines } });
+  newGame(d.world, true, { level: d.setup.level, rules: d.setup.rules, knockout: d.setup.extra, numbers: { home: home.numbers, away: away.numbers }, guest: { autoLines: away.autoLines } });
   d.paused = null; d.ready = both(false); d.watching = both(false); d.skipped = both(false); d.seenGoal = -1;
 }
 
@@ -41,7 +41,7 @@ export function stepDuel(d: Duel, inputs: Record<Team, Input>) {
   w.holdDraw = d.watching.home || d.watching.away;
   step(w, inputs.home, inputs.away);
   const e = w.event;
-  if (d.setup.slow && e?.type === 'goal' && d.seenGoal !== e.time && w.time - e.time > REPLAY.wait) { d.seenGoal = e.time; d.watching = both(true); d.skipped = both(false); d.watched = 0; }
+  if (d.setup.slow && !w.shootout && e?.type === 'goal' && d.seenGoal !== e.time && w.time - e.time > REPLAY.wait) { d.seenGoal = e.time; d.watching = both(true); d.skipped = both(false); d.watched = 0; }
 }
 
 /** Kumpikin saa pysäyttää pelin ja jatkaa sitä. */
@@ -89,7 +89,7 @@ const turnPad = (c: Pad): Pad => ({
 export function turnWorld(w: World): World {
   const r = w.restart, s = w.setPlay, d = w.draw, b = w.ball;
   return { ...w, ...turnPad(w.guest ?? w), guest: turnPad(w),
-    players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls), solo: w.solo && { ...w.solo, team: w.solo.team === 'home' ? 'away' : 'home', slot: slot(w.solo.slot) }, gab: { ...w.gab, now: w.gab.now && { ...w.gab.now, slot: slot(w.gab.now.slot) } },
+    players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls), shootout: w.shootout && { ...w.shootout, turn: foe(w.shootout.turn), order: swap(w.shootout.order), kicks: swap(w.shootout.kicks), winner: w.shootout.winner && foe(w.shootout.winner) }, solo: w.solo && { ...w.solo, team: foe(w.solo.team), slot: slot(w.solo.slot) }, gab: { ...w.gab, now: w.gab.now && { ...w.gab.now, slot: slot(w.gab.now.slot) } },
     chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
     ball: { ...at(b), vx: -b.vx, vy: -b.vy, last: foe(b.last), owner: slot(b.owner), shot: b.shot && { ...b.shot, team: foe(b.shot.team) } },
     ref: { ...at(w.ref), vx: -w.ref.vx, vy: -w.ref.vy, facing: half(w.ref.facing), side: -w.ref.side as 1 | -1 },

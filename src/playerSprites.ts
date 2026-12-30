@@ -11,7 +11,7 @@ const W = 76, H = 74, OUTLINE = 0x14172b;
 
 export type Pose = 'idle' | 'run' | 'sprint' | 'sit' | 'goalie' | 'tackle' | 'down' | 'back' | 'bum' | 'kneel'; // down, back ja bum = kaatuneena vatsallaan, selällään ja istuallaan
 /** Mailan liike: kuljetus, lämärin nosto kolmessa vaiheessa ja saattoliikkeet. */
-export type Arm = 'carry' | 'load1' | 'load2' | 'load3' | 'press' | 'slap' | 'wrist' | 'pass' | 'poke' | 'hang' | 'up' | 'cheer' | 'guitar' | 'mop' | 'shake' | DekeArm; // shake = oikea käsi kättelyyn, maila vasemmassa.
+export type Arm = 'carry' | 'load1' | 'load2' | 'load3' | 'press' | 'slap' | 'wrist' | 'pass' | 'poke' | 'hang' | 'up' | 'cheer' | 'guitar' | 'mop' | 'shake' | 'lift' | 'lean' | 'slump' | DekeArm; // lift = pokaali pään päällä, lean = nojaa mailaan, slump = pää painuksissa. // shake = oikea käsi kättelyyn, maila vasemmassa.
 // // hang ja up = ilman mailaa, cheer = tuuletus kädet ylhäällä
 export type Dive = { side: 1 | -1; high: boolean } | null;
 /** staff = toimitsija, janitor = huoltomies. */
@@ -105,7 +105,7 @@ function render(spec: SpriteSpec): Canvas {
   const ph = (frame / RUN_FRAMES) * Math.PI * 2;
   const breathe = pose === 'idle' || keeper ? (frame % 2) * 0.025 : 0;
   const kneel = pose === 'kneel';
-  const lean = kneel ? 0.16 : pose === 'tackle' ? 0.46 : pose === 'down' ? 0.05 : flat ? 0.02 : floor ? -0.1 + (frame % 2) * 0.05 : pose === 'sprint' ? 0.27 : pose === 'run' ? 0.17 : sit ? 0.08 : 0.13;
+  const lean = arm === 'lean' || arm === 'slump' ? 0.3 : kneel ? 0.16 : pose === 'tackle' ? 0.46 : pose === 'down' ? 0.05 : flat ? 0.02 : floor ? -0.1 + (frame % 2) * 0.05 : pose === 'sprint' ? 0.27 : pose === 'run' ? 0.17 : sit ? 0.08 : 0.13;
   const jersey = gear ? kit.keeper : kit.jersey, sleeve = gear ? kit.keeper : kit.sleeves;
 
   // Lantio, rinta, pää
@@ -183,7 +183,14 @@ function render(spec: SpriteSpec): Canvas {
     // Kädet lattialla tukena, maila vieressä
     limb([0.05, 0.55 * hand, 0.05], [0.95, 0.68 * hand, 0.05], 0.034, 0.034, kit.stick);
     limb([0.95, 0.68 * hand, 0.05], [1.2, 0.58 * hand, 0.06], 0.055, 0.05, kit.blade);
-    for (const s of [-1, 1]) hands[s] = [-0.24, s * 0.4, 0.08];
+    for (const s of [-1, 1]) hands[s] = arm === 'slump' ? [0.42, s * 0.22, 0.36] : [-0.24, s * 0.4, 0.08];
+  } else if (arm === 'lift') {
+    for (const s of [-1, 1]) hands[s] = [0.06, s * 0.17, hipZ + 1.18];
+  } else if (arm === 'slump') {
+    for (const s of [-1, 1]) hands[s] = [0.2, s * 0.24, hipZ - 0.02];
+  } else if (arm === 'lean' && !gear) {
+    limb([0.5, 0, hipZ + 0.24], [0.56, 0, 0.06], 0.034, 0.034, kit.stick); limb([0.56, 0, 0.05], [0.6, 0.26 * hand, 0.06], 0.055, 0.05, kit.blade);
+    for (const s of [-1, 1]) hands[s] = [0.5, s * 0.05, hipZ + 0.24 - (s > 0 ? 0.08 : 0)];
   } else if (arm === 'mop') {
     // Moppi pyyhkii puolelta toiselle askelten tahdissa
     const side = Math.sin(ph) * 0.35, top: V = [0.2, 0.08, hipZ + 0.5], end: V = [0.95, side, 0.08];

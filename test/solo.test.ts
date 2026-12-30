@@ -9,7 +9,7 @@ const idle: Input = { x: 0, y: 0, sprint: false };
 const left = (w: World) => GOAL.line + w.players[w.solo!.slot].y; // matka maaliviivaan
 type Plan = (w: World, k: number, s: number) => Input;
 const straight: Plan = (w) => ({ ...idle, y: -1, shoot: left(w) < 8 && left(w) > 5 });
-const fake: Plan = (w, _, s) => { const m = left(w); return { ...idle, x: m < 6 ? (s % 2 ? 0.7 : -0.7) : 0, y: -1, deke: m < 6 && m > 5.7, shoot: m < 4.2 && m > 2.6 }; };
+const side: Plan = (w, _, s) => { const m = left(w), d = s % 2 ? 1 : -1; return { ...idle, x: m < 8 && m > 4.5 ? d : m <= 4.5 ? -d : 0, y: -1, shoot: m < 4.6 && m > 2.8 }; };
 function attempt(seed: number, plan: Plan, level: Level = 'normal') {
   const w = createWorld(); newGame(w, true, { level }); w.seed = seed * 3557; startSolo(w, 'home', seed % 5); let k = 0;
   for (; k < 900 && !w.solo!.end; k++) step(w, plan(w, k, seed));
@@ -26,28 +26,31 @@ test('laukoja odottaa keskipisteessä, muut pysyvät laidoilla, eikä syöttö o
   const t = turnWorld(w).solo!; assert.deepEqual([t.team, t.slot], ['away', 7]);
 });
 
-test('yritys päättyy pysähtymiseen ja kääntymiseen, harhautus on sallittu', () => {
+test('yritys päättyy pysähtymiseen ja kääntymiseen, pieni horjahdus sallitaan, S ei tee mitään', () => {
   assert.equal(attempt(1, (_, k) => ({ ...idle, y: k < 60 ? -1 : 0 })).end, 'halt'); assert.equal(attempt(1, (_, k) => ({ ...idle, y: k < 60 ? -1 : 1 })).end, 'halt');
-  for (let s = 1; s <= 60; s++) assert.notEqual(attempt(s, fake).end, 'halt', `harhautus ${s}`);
+  for (let s = 1; s <= 60; s++) assert.notEqual(attempt(s, side).end, 'halt', `sivulle ${s}`);
+  const back = (n: number) => { const w = createWorld(); newGame(w, true); startSolo(w, 'home', 1); let best = 99, most = 0; for (let k = 0; k < 90 + n && !w.solo!.end; k++) { step(w, { ...idle, y: k >= 60 && k < 60 + n ? 1 : -1 }); best = Math.min(best, w.players[1].y); most = Math.max(most, w.players[1].y - best); } return { end: w.solo!.end, most }; };
+  assert.notEqual(back(8).end, 'halt'); const far = back(60); assert.equal(far.end, 'halt'); assert.ok(far.most < 0.55, `ehti taakse ${far.most}`);
+  const w = createWorld(); newGame(w, true); startSolo(w, 'home', 1); for (let k = 0; k < 60; k++) { step(w, { ...idle, y: -1, deke: k > 20 && k % 10 < 5 }); assert.equal(w.players[1].deke, null); assert.equal(w.players[1].hook, null); }
 });
 
 test('riporia ei pelata: yksi veto, ja tilastot täsmäävät', () => {
   for (let s = 1; s <= 80; s++) {
-    const { w, end } = attempt(s, s % 2 ? straight : fake), score = w.score.home; assert.ok(end); assert.equal(score, end === 'goal' ? 1 : 0);
+    const { w, end } = attempt(s, s % 2 ? straight : side), score = w.score.home; assert.ok(end); assert.equal(score, end === 'goal' ? 1 : 0);
     if (end !== 'goal') for (let k = 0; k < 120; k++) { step(w, { ...idle, y: -1, shoot: k % 20 < 10 }); assert.equal(w.score.home, 0); assert.notEqual(w.ball.owner, w.solo!.slot); }
     assert.ok(w.shots.home <= 1);
   }
 });
 
-test('harhautus kannattaa, suora veto harvoin, ja helpolla maaleja tulee eniten', () => {
-  const rate = (plan: Plan, level: Level) => { let n = 0; for (let s = 1; s <= 250; s++) if (attempt(s, plan, level).end === 'goal') n++; return n / 250; };
-  const r = { easy: [rate(straight, 'easy'), rate(fake, 'easy')], normal: [rate(straight, 'normal'), rate(fake, 'normal')], hard: [rate(straight, 'hard'), rate(fake, 'hard')] }; console.log('rangaistuslaukaukset', JSON.stringify(r));
+test('sivulle siirto kannattaa, suora veto harvoin, ja helpolla maaleja tulee eniten', () => {
+  const rate = (plan: Plan, level: Level) => { let n = 0; for (let s = 1; s <= 200; s++) if (attempt(s, plan, level).end === 'goal') n++; return n / 200; };
+  const r = { easy: [rate(straight, 'easy'), rate(side, 'easy')], normal: [rate(straight, 'normal'), rate(side, 'normal')], hard: [rate(straight, 'hard'), rate(side, 'hard')] }; console.log('rangaistuslaukaukset', JSON.stringify(r));
   for (const [a, b] of Object.values(r)) { assert.ok(b > a + 0.1); assert.ok(b > 0.2 && b < 0.55); } assert.ok(r.easy[0] > r.normal[0] + 0.05);
 });
 
 test('harjoitussarja: laukojat vuorotellen, tulokset täsmäävät', () => {
   const w = createWorld(); w.seed = 99; const d = createDrill(w, { kind: 'solo', corner: 0, mixed: false, total: 10 }, { level: 'easy' }), who: number[] = []; let n = 0;
-  for (let k = 0; k < 20000 && !isDone(d); k++) { if (d.n !== n) { n = d.n; who.push(w.solo!.slot); assert.equal(w.solo!.stage, 'ready'); } stepDrill(w, d, w.solo!.end ? idle : fake(w, k, n)); }
+  for (let k = 0; k < 20000 && !isDone(d); k++) { if (d.n !== n) { n = d.n; who.push(w.solo!.slot); assert.equal(w.solo!.stage, 'ready'); } stepDrill(w, d, w.solo!.end ? idle : side(w, k, n)); }
   assert.ok(isDone(d)); assert.deepEqual(who, [0, 1, 2, 3, 4, 0, 1, 2, 3, 4]); assert.equal(d.results.length, 10); assert.equal(d.score.home, d.results.filter((r) => r === 'goal').length);
   assert.match(summary(d).text, /torjuttu/); assert.equal(cleanDrill({ kind: 'solo' }).kind, 'solo');
 });

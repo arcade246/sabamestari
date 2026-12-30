@@ -50,6 +50,7 @@ export const VOICES: Record<CueId, (k: Kit) => void> = {
   groan: (k) => crowd(k, 420, 240, 1.6, 0.45, 0.2),
   ooh: (k) => crowd(k, 380, 620, 0.9, 0.4, 0.18),
   // Oma pieni kitarakuvio särösoundilla
+  fanfare: (k) => { [[392, 0, 0.14], [392, 0.17, 0.14], [392, 0.34, 0.14], [523, 0.51, 0.5], [466, 1.05, 0.22], [523, 1.3, 0.22], [659, 1.55, 0.3], [784, 1.9, 1.3]].forEach(([f, t, d]) => { tone(k, 'sawtooth', f, f, d, 0.16, t); tone(k, 'square', f / 2, f / 2, d, 0.09, t); tone(k, 'sawtooth', f * 1.26, f * 1.26, d, 0.08, t); }); },
   riff: (k) => { [[110, 0], [110, 0.13], [165, 0.26], [147, 0.42], [110, 0.58], [196, 0.71], [220, 0.87]].forEach(([f, t], n) => { const d = n === 6 ? 0.6 : 0.14; tone(k, 'sawtooth', f, f, d, 0.2, t); tone(k, 'square', f * 1.5, f * 1.5, d, 0.1, t); tone(k, 'sawtooth', f * 2.01, f * 2, d, 0.08, t); }); },
   slide: (k) => { hiss(k, 'bandpass', 2200, 700, 2, 0.6, 0.4, 0, 0.05); tone(k, 'sine', 1500, 1900, 0.35, 0.05, 0.05, 0.05); },
   heap: (k) => { for (let n = 0; n < 4; n++) { tone(k, 'sine', 130 - n * 8, 45, 0.18, 0.6, n * 0.15); hiss(k, 'lowpass', 600, 180, 0.7, 0.14, 0.4, n * 0.15); } },

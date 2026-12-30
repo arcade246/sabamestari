@@ -17,7 +17,7 @@ export const FORMATS: Format[] = [
   { id: 'sarja12', kind: 'league', name: 'Pitkä sarja', info: '12 joukkuetta, 11 ottelua', groups: 1, size: 12, legs: 1, knockout: 0 },
 ];
 
-export type Fixture = { a: number; b: number; ga: number | null; gb: number | null; extra: boolean; sim?: boolean }; // extra = ratkesi jatkoajalla, sim = oma ottelu simuloitiin
+export type Fixture = { a: number; b: number; ga: number | null; gb: number | null; extra: boolean; pens?: boolean; sim?: boolean }; // extra = ratkesi jatkoajalla tai sen jälkeen, pens = rangaistuslaukauksilla, sim = oma ottelu simuloitiin
 /** Pelaajan ottelut, maalit ja syötöt. Pelaajat ovat korttien järjestyksessä (PLACES). */
 export type Tally = [games: number, goals: number, assists: number];
 /** Pelatun ottelun maalit ja syötöt korttien järjestyksessä. */
@@ -93,9 +93,9 @@ function tempo(s: Season): number {
 }
 function simulate(s: Season, f: Fixture, ko: boolean) {
   const d = rating(s, f.a) - rating(s, f.b), t = tempo(s);
-  f.extra = false;
+  f.extra = false; delete f.pens;
   f.ga = goals(s, Math.max(0.8, 4 + d * 4) * t); f.gb = goals(s, Math.max(0.8, 4 - d * 4) * t);
-  if (ko && f.ga === f.gb) { f.extra = true; if (rnd(s) < 0.5 + d * 0.4) f.ga++; else f.gb++; }
+  if (ko && f.ga === f.gb) { f.extra = true; if (rnd(s) < 0.5) f.pens = true; if (rnd(s) < 0.5 + d * 0.4) f.ga++; else f.gb++; }
 }
 
 // ---------- Pistepörssi ----------
@@ -128,6 +128,8 @@ function drawLines(s: Season, team: number, count: number): Lines {
   }
   return lines;
 }
+/** Pelissä tehdyt maalit: rangaistuslaukauskilpailun voittomaalilla ei ole tekijää. */
+export const inPlay = (f: Fixture, team: number) => { const [own, foe] = team === f.a ? [f.ga!, f.gb!] : [f.gb!, f.ga!]; return own - (f.pens && own > foe ? 1 : 0); };
 function tally(s: Season, team: number, lines: Lines) {
   s.scorers[team].forEach((t, i) => { t[0]++; t[1] += lines[i]?.[0] ?? 0; t[2] += lines[i]?.[1] ?? 0; });
 }
@@ -138,12 +140,15 @@ export function scorers(s: Season, team?: number): Scorer[] {
     .sort((a, b) => b.points - a.points || b.goals - a.goals || a.games - b.games || a.team - b.team || a.slot - b.slot);
 }
 
-const winnerOf = (f: Fixture) => (f.ga! > f.gb! ? f.a : f.b);
+export const winnerOf = (f: Fixture) => (f.ga! > f.gb! ? f.a : f.b);
 /** Oma ottelu nykyisellä kierroksella, null jos ei enää mukana tai kausi on ohi. */
 export function myGame(s: Season): Fixture | null {
   return s.winner !== null ? null : s.rounds[s.round]?.games.find((f) => (f.a === 0 || f.b === 0) && f.ga === null) ?? null;
 }
 export const opponentOf = (f: Fixture) => (f.a === 0 ? f.b : f.a);
+
+/** Oman joukkueen viimeisin ottelu. */
+export const lastGame = (s: Season): Fixture | null => s.rounds.flatMap((r) => r.games).filter((f) => (f.a === 0 || f.b === 0) && f.ga !== null).at(-1) ?? null;
 
 export function table(s: Season, group: number): Row[] {
   const rows = new Map(s.groups[group].map((t) => [t, { team: t, played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, points: 0 }]));
@@ -170,28 +175,55 @@ export function simulateMine(s: Season): Fixture | null {
   const ko = s.rounds[s.round].knockout, win = winChance(s, f), r = rnd(s), want = r < win ? 1 : !ko && r < win + DRAW ? 0 : -1;
   const got = () => Math.sign(f.a === 0 ? f.ga! - f.gb! : f.gb! - f.ga!);
   for (let k = 0; k < 500; k++) { simulate(s, f, ko); if (got() === want) break; }
-  if (got() !== want) { const mine = want + 3; [f.ga, f.gb] = f.a === 0 ? [mine, 3] : [3, mine]; f.extra = false; }
-  const [mine, theirs] = f.a === 0 ? [f.ga!, f.gb!] : [f.gb!, f.ga!], extra = f.extra;
+  if (got() !== want) { const mine = want + 3; [f.ga, f.gb] = f.a === 0 ? [mine, 3] : [3, mine]; f.extra = false; delete f.pens; }
+  const [mine, theirs] = f.a === 0 ? [f.ga!, f.gb!] : [f.gb!, f.ga!], extra = f.extra, pens = f.pens;
   f.ga = f.gb = null; f.sim = true;
-  recordGame(s, mine, theirs, extra);
+  recordGame(s, mine, theirs, extra, undefined, pens);
   return f;
 }
 
 /** Kirjaa oman ottelun ja pelaa muut kierroksen ottelut. Jos oma joukkue ei jatka, loput kierrokset ratkeavat heti. lines = pelatun ottelun tekijät, simuloidussa ne arvotaan. */
-export function recordGame(s: Season, mine: number, theirs: number, extra = false, lines?: { mine: Lines; theirs: Lines }) {
+export function recordGame(s: Season, mine: number, theirs: number, extra = false, lines?: { mine: Lines; theirs: Lines }, pens = false) {
   const f = myGame(s);
   if (!f) return;
   if (s.rounds[s.round].knockout && mine === theirs) throw new Error('pudotuspeli ei voi päättyä tasan');
-  [f.ga, f.gb] = f.a === 0 ? [mine, theirs] : [theirs, mine]; f.extra = extra;
-  if (counts(s, s.rounds[s.round])) { tally(s, 0, lines?.mine ?? drawLines(s, 0, mine)); tally(s, opponentOf(f), lines?.theirs ?? drawLines(s, opponentOf(f), theirs)); }
+  [f.ga, f.gb] = f.a === 0 ? [mine, theirs] : [theirs, mine]; f.extra = extra; if (pens) f.pens = true; else delete f.pens;
+  if (counts(s, s.rounds[s.round])) { tally(s, 0, lines?.mine ?? drawLines(s, 0, inPlay(f, 0))); tally(s, opponentOf(f), lines?.theirs ?? drawLines(s, opponentOf(f), inPlay(f, opponentOf(f)))); }
   do {
     const r = s.rounds[s.round];
     for (const g of r.games) if (g.ga === null) {
       simulate(s, g, r.knockout);
-      if (counts(s, r)) { tally(s, g.a, drawLines(s, g.a, g.ga!)); tally(s, g.b, drawLines(s, g.b, g.gb!)); }
+      if (counts(s, r)) { tally(s, g.a, drawLines(s, g.a, inPlay(g, g.a))); tally(s, g.b, drawLines(s, g.b, inPlay(g, g.b))); }
     }
     advance(s);
   } while (s.winner === null && !myGame(s));
+}
+
+/** Jatkopelien paikat lohkoista: [lohko, sijoitus]. Lohkovoittajat kohtaavat toisen lohkon kakkosen, sarjassa 1-4 ja 2-3. */
+function seedsOf(f: Format): [group: number, place: number][] {
+  if (f.groups === 1) return [[0, 0], [0, 3], [0, 1], [0, 2]];
+  return [0, 1].flatMap((side) => { const out: [number, number][] = []; for (let g = 0; g < f.groups; g += 2) out.push([g + side, 0], [g + 1 - side, 1]); return out; });
+}
+
+/** Turnauskaavion paikka: joukkue tai lohkosijoitus, josta paikalle tullaan. Molemmat null = ei vielä selvillä. */
+export type Place = { team: number | null; from: [group: number, place: number] | null };
+/** mine = oman joukkueen reitti: past = pelattu, next = seuraava ottelu, ahead = edessä, jos voitot jatkuvat (lohkovaiheessa nykyisellä sijoituksella). */
+export type Cell = { a: Place; b: Place; game: Fixture | null; mine: 'past' | 'next' | 'ahead' | null };
+/** Pudotuspelien kaavio ensimmäisestä kierroksesta loppuotteluun. Ottelun k voittaja jatkaa seuraavan kierroksen otteluun k / 2. */
+export function bracket(s: Season): { name: string; cells: Cell[] }[] {
+  const f = formatOf(s), played = s.rounds.filter((r) => r.knockout), seeds = f.groups ? seedsOf(f) : [], out: { name: string; cells: Cell[] }[] = [];
+  const rank = s.groups.map((_, g) => table(s, g).findIndex((q) => q.team === 0));
+  let mine = played.length ? played[0].games.findIndex((g) => g.a === 0 || g.b === 0) : Math.floor(seeds.findIndex(([g, place]) => rank[g] === place) / 2);
+  for (let n = f.knockout / 2, r = 0; n >= 1; n /= 2, r++) {
+    const cells = Array.from({ length: n }, (_, i): Cell => {
+      const game = played[r]?.games[i] ?? null, place = (k: number): Place => ({ team: game && (k ? game.b : game.a), from: !game && r === 0 ? seeds[i * 2 + k] : null });
+      return { a: place(0), b: place(1), game, mine: i !== mine ? null : !game ? 'ahead' : game.ga === null ? 'next' : 'past' };
+    });
+    out.push({ name: koName(n * 2), cells });
+    const g = cells[mine]?.game;
+    mine = mine < 0 || (g && g.ga !== null && winnerOf(g) !== 0) ? -1 : Math.floor(mine / 2);
+  }
+  return out;
 }
 
 function advance(s: Season) {
@@ -203,10 +235,7 @@ function advance(s: Season) {
   } else if (s.round === s.rounds.length - 1) {
     const top = s.groups.map((_, g) => table(s, g).map((q) => q.team));
     if (!f.knockout) { s.winner = top[0][0]; return; }
-    // Lohkovoittajat kohtaavat toisen lohkon kakkosen, sarjassa 1-4 ja 2-3
-    const seeds = f.groups === 1 ? [top[0][0], top[0][3], top[0][1], top[0][2]]
-      : [0, 1].flatMap((side) => { const out: number[] = []; for (let g = 0; g < f.groups; g += 2) out.push(top[g + side][0], top[g + 1 - side][1]); return out; });
-    s.rounds.push(knockout(seeds));
+    s.rounds.push(knockout(seedsOf(f).map(([g, place]) => top[g][place])));
   }
   s.round++;
 }

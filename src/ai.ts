@@ -73,6 +73,7 @@ export function safety(foes: Player[], a: { x: number; y: number }, b: { x: numb
 
 export function aiCommand(w: World, i: number): Command {
   const p = w.players[i], b = w.ball, owner = b.owner === null ? null : w.players[b.owner];
+  if (w.solo) return soloRun(w, p);
   const r = w.restart;
   if (r) {
     if (p.changing) return goTo(p, BENCH_DOOR.x, BENCH_DOOR.y * flip(p.team), 2);
@@ -146,6 +147,18 @@ function screen(w: World, p: Player, foe: Player): Command {
     if (d < room + 0.8 && into > 0) { cmd.x -= ux * into; cmd.y -= uy * into; }
   }
   cmd.act = cut ? 'poke' : undefined;
+  return cmd;
+}
+
+/** Tietokoneen rangaistuslaukaus: suora veto, siirto sivulle tai veto kaukaa. */
+function soloRun(w: World, p: Player): Command {
+  const s = w.solo!, m = flip(p.team), left = GOAL.line + p.y * m, side = Math.floor(s.plan * 1000) % 2 ? 1 : -1, plan = s.plan;
+  if (s.stage === 'ready' || s.end || w.ball.owner !== s.slot) return { x: 0, y: 0, sprint: false };
+  const [from, until] = plan < 0.25 ? [8, 5] : plan < 0.45 ? [13, 9.5] : [4.8, 3];
+  const x = plan < 0.25 ? (left < 9 ? side * 0.4 : 0) : plan < 0.45 ? 0 : left < 8 && left > 4.8 ? side : left <= 4.8 ? -side : 0;
+  const cmd: Command = { x: x * m, y: -m, sprint: plan >= 0.25 && plan < 0.45 };
+  if (!p.charge && left < from) cmd.act = 'shoot';
+  else if (p.charge && left < until) { cmd.act = 'release'; cmd.aim = { x: (x || side * 0.5) * m, y: -m }; }
   return cmd;
 }
 

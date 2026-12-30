@@ -47,9 +47,9 @@ test('pudotuspeli jatkuu ensimmäiseen maaliin, tavallinen päättyy tasan', () 
     w.period = MATCH.periods; w.clock = 0.01; w.draw = null;
     for (let i = 0; i < 1800 && w.period === MATCH.periods && !w.over; i++) step(w, idle);
     if (!knockout) { assert.ok(w.over); continue; }
-    assert.equal(w.period, MATCH.periods + 1); assert.ok(!w.over);
+    assert.equal(w.period, MATCH.periods + 1); assert.ok(!w.over && w.clock > MATCH.extra - 1);
     for (let i = 0; i < 60 * 60 * 20 && !w.over; i++) step(w, idle);
-    assert.ok(w.over); assert.equal(w.score.home + w.score.away, 1);
+    assert.ok(w.over); assert.equal(w.score.home + w.score.away, 1); assert.equal(w.period, MATCH.periods + 1);
   }
 });
 

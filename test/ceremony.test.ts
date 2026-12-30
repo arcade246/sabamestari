@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, emptyStat, type Team, type World } from '../src/sim.ts';
 import { BenchView } from '../src/bench.ts';
-import { CEREMONY, Ceremony, bestPlayer, merits } from '../src/ceremony.ts';
+import { CEREMONY, Ceremony, PARTY, bestPlayer, merits } from '../src/ceremony.ts';
 import { turnWorld } from '../src/duel.ts';
 import { FLOORS, rinkDistance } from '../src/config.ts';
+import { FORMATS } from '../src/season.ts';
+import { TROPHIES, trophyParts } from '../src/trophy.ts';
 import { RIVALS } from '../src/teams.ts';
 import { cleanStore } from '../src/store.ts';
 
@@ -57,4 +59,25 @@ test('hallit: yksi oranssi, yksi violetti, muutama harmaa, loput sinisiä; oman 
   const count = (name: string) => RIVALS.filter((r) => FLOORS[r.floor].name === name).length;
   assert.deepEqual(['Oranssi', 'Violetti', 'Harmaa', 'Sininen'].map(count), [1, 1, 3, 10]);
   assert.equal(cleanStore({ floor: 4 }).floor, 4); assert.equal(cleanStore({}).venue, 'any'); assert.equal(cleanStore({ venue: 'away' }).venue, 'away'); assert.equal(cleanStore({ venue: 'x' }).venue, 'any');
+});
+
+test('pokaalijuhlat: pokaali kiertää, hävinneet lysähtävät, ohitus kysyy varmistuksen', () => {
+  const w = createWorld(), bench = new BenchView(), c = new Ceremony(); w.draw = null; w.over = true; w.score.home = 1; bench.update(w);
+  c.start(w, bench.list(), w.players.map(() => ({ x: 0, y: 0 })), bestPlayer(w), { sad: true });
+  assert.equal(c.trophy, null); c.next(); c.next(); assert.equal(c.stage, 'trophy'); assert.ok(c.busy && c.cup);
+  assert.equal(c.next(), false); assert.ok(c.asking); assert.equal(c.stage, 'trophy'); for (let k = 0; k < 60 * (PARTY.sure + 0.2); k++) c.update(1 / 60); assert.ok(!c.asking, 'kysymys vanhenee');
+  c.next(); c.stay(); assert.ok(!c.asking);
+  const lifted = new Set<number>(), acts = new Set<string>(); let ended = 0;
+  for (let k = 0; k < 60 * 40; k++) {
+    if (c.update(1 / 60)) ended++;
+    for (const a of c.actors) { assert.ok(rinkDistance(a.x, a.y) < 0.6 || k < 600); if (a.act === 'lift') { assert.equal(a.team, 'home'); lifted.add(a.number); } if (k === 900 && a.team === 'away') acts.add(a.act); }
+    assert.ok(c.actors.filter((a) => a.act === 'lift').length <= 1);
+  }
+  assert.equal(ended, 1); assert.equal(c.stage, 'menu'); assert.ok(lifted.size >= 5); assert.deepEqual([...acts].sort(), ['face', 'lean', 'lie', 'sit', 'slump']);
+  c.start(w, bench.list(), w.players.map(() => ({ x: 0, y: 0 })), bestPlayer(w), { sad: false }); c.raise(); c.next(); assert.equal(c.next(), true); assert.equal(c.stage, 'menu'); assert.ok(!c.busy);
+});
+
+test('jokaisella turnauksella ja sarjalla on oma pokaali', () => {
+  const looks = FORMATS.map((f) => { assert.ok(TROPHIES[f.id], f.id); const p = trophyParts(f.id); assert.ok(p.parts.every(([x, y]) => x >= 0 && y >= 0 && x < p.w && y < p.h), f.id); return JSON.stringify(p.parts); });
+  assert.equal(new Set(looks).size, FORMATS.length); assert.equal(new Set(Object.values(TROPHIES).map((t) => t.name)).size, FORMATS.length);
 });

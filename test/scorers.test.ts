@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FORMATS, cleanSeason, createSeason, formatOf, myGame, opponentOf, recordGame, scorers, simulateMine, starsOf, winChance, type Lines, type Season } from '../src/season.ts';
+import { FORMATS, cleanSeason, createSeason, formatOf, myGame, opponentOf, recordGame, scorers, simulateMine, starsOf, winChance, type Lines, type Season, inPlay } from '../src/season.ts';
 import { RIVALS } from '../src/teams.ts';
 
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0), mean = (a: number[]) => sum(a) / a.length;
 const sd = (a: number[]) => { const m = mean(a); return Math.sqrt(mean(a.map((v) => (v - m) ** 2))); };
-const goalsOf = (s: Season, team: number, all: boolean) => sum(s.rounds.filter((r) => all || !r.knockout).flatMap((r) => r.games.map((g) => (g.ga === null ? 0 : g.a === team ? g.ga : g.b === team ? g.gb! : 0))));
+const goalsOf = (s: Season, team: number, all: boolean) => sum(s.rounds.filter((r) => all || !r.knockout).flatMap((r) => r.games.map((g) => (g.ga !== null && (g.a === team || g.b === team) ? inPlay(g, team) : 0))));
 
 test('muut ottelut: keskimäärin 8 maalia ja reilu hajonta', () => {
   const total: number[] = []; let draws = 0, big = 0;
