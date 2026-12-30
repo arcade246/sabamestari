@@ -1,12 +1,13 @@
 // Harjoittelu: samaa erikoistilannetta toistetaan sarjana. Joka toisto alkaa valmiista asetelmasta ja päättyy tulokseen.
 import { GOAL } from './config.ts';
-import { DT, HITIN, MATCH, newGame, startRestart, step, type Input, type Stat, type Team, type World } from './sim.ts';
+import { DT, HITIN, MATCH, newGame, startRestart, startSolo, step, type Input, type Stat, type Team, type World } from './sim.ts';
 
-export type DrillKind = 'draw' | 'in' | 'free';
+export type DrillKind = 'draw' | 'in' | 'free' | 'solo';
 export type DrillSetup = { kind: DrillKind; corner: number; mixed: boolean; total: number }; // corner 0 = vuorotellen, mixed = vaparit arvotussa järjestyksessä
 export const DRILLS: { kind: DrillKind; name: string; one: string; info: string }[] = [
   { kind: 'draw', name: 'Keskialoitukset', one: 'Aloitus', info: 'Valitse suunta ja paina pillistä. Tulos on voitetut aloitukset.' },
   { kind: 'in', name: 'Sisäänlyönnit', one: 'Sisäänlyönti', info: 'Lyö sisään valitusta kulmapisteestä ja hae maalia.' },
+  { kind: 'solo', name: 'Rangaistuslaukaukset', one: 'Rangaistuslaukaus', info: 'Yksin maalivahtia vastaan keskipisteestä. Pallon pitää edetä koko ajan, eikä riporia pelata.' },
   { kind: 'free', name: 'Vapaalyönnit', one: 'Vapari', info: 'Sarja vapareita eri kohdista, enimmäkseen hyökkäysalueelta.' },
 ];
 export const TOTALS = [10, 20, 30];
@@ -23,7 +24,7 @@ export const FREE_SPOTS = [
 /** time = toiston enimmäiskesto, lost = vastustaja hallinnut palloa näin kauan, show = tuloksen näyttöaika, draw = peliä aloituksen jälkeen (s). */
 export const DRILL = { time: 12, lost: 0.7, show: 1.4, goal: 2.2, draw: 2 };
 
-export type Outcome = 'goal' | 'save' | 'miss' | 'lost' | 'kept' | 'won' | 'beaten';
+export type Outcome = 'goal' | 'save' | 'miss' | 'lost' | 'kept' | 'halt' | 'won' | 'beaten';
 export type Drill = {
   setup: DrillSetup; options: Parameters<typeof newGame>[2]; spots: { x: number; y: number }[];
   n: number; stage: 'play' | 'after' | 'done'; t: number; against: number; // n = käynnissä oleva toisto alkaen 1:stä, against = vastustajan hallinta
@@ -37,7 +38,7 @@ function shuffled<T>(list: T[], random: () => number): T[] {
 }
 /** Sarjan paikat. Joka toinen kierros vapareita on peilikuva, joten molemmat puolet tulevat harjoiteltua. */
 export function drillSpots(s: DrillSetup, random: () => number = Math.random): { x: number; y: number }[] {
-  if (s.kind === 'draw') return [];
+  if (s.kind === 'draw' || s.kind === 'solo') return [];
   if (s.kind === 'in') return Array.from({ length: s.total }, (_, i) => CORNERS[s.corner ? s.corner - 1 : i % CORNERS.length]);
   const out: { x: number; y: number }[] = [];
   for (let round = 0; out.length < s.total; round++) {
@@ -70,6 +71,7 @@ function nextRep(w: World, d: Drill, input: Input) {
     for (const p of w.players) p.energy = 1;
     w.event = null;
   }
+  if (d.setup.kind === 'solo') { startSolo(w, 'home', (d.n - 1) % 5); w.event = null; } // kenttäpelaajat laukovat vuorotellen
   w.prev = { ...input }; // pohjaan jäänyt nappi ei laukaise mitään
   d.stage = 'play'; d.t = 0; d.against = 0; d.result = null;
   d.start = { shots: w.shots.home, onGoal: w.onGoal.home };
@@ -83,6 +85,7 @@ function outcome(w: World, d: Drill): Outcome | null {
     // Varaslähdössä tapahtuma kuuluu häviäjälle
     return (e.team === 'home') === (e.type !== 'early') ? 'won' : 'beaten';
   }
+  if (d.setup.kind === 'solo') return w.solo?.end ?? null;
   if (w.goalTimer > 0) return e?.team === 'home' ? 'goal' : 'lost';
   if (d.t === 0) return null; // lyöntiä odotetaan
   const owner = w.ball.owner === null ? null : w.players[w.ball.owner];
@@ -115,11 +118,12 @@ export function stepDrill(w: World, d: Drill, input: Input) {
 
 export const isDone = (d: Drill) => d.stage === 'done';
 export const drillName = (d: Drill) => `${DRILLS.find((k) => k.kind === d.setup.kind)!.one} ${d.n}/${d.setup.total}`;
-export const VERDICTS: Record<Outcome, string> = { goal: 'MAALI!', save: 'TORJUTTU', miss: 'EI MAALIA', lost: 'PALLO MENETETTY', kept: 'EI VETOA', won: 'ALOITUS VOITETTU!', beaten: 'VASTUSTAJA VEI ALOITUKSEN' };
+export const VERDICTS: Record<Outcome, string> = { goal: 'MAALI!', save: 'TORJUTTU', miss: 'EI MAALIA', lost: 'PALLO MENETETTY', kept: 'EI VETOA', halt: 'PALLO EI EDENNYT', won: 'ALOITUS VOITETTU!', beaten: 'VASTUSTAJA VEI ALOITUKSEN' };
 /** Sarjan yhteenveto tulosnäyttöön. */
 export function summary(d: Drill): { head: string; text: string } {
   const count = (o: Outcome) => d.results.filter((r) => r === o).length, good = count(d.setup.kind === 'draw' ? 'won' : 'goal');
   if (d.setup.kind === 'draw') return { head: `${good}/${d.setup.total}`, text: `Aloituksia voitettu ${good}, hävitty ${count('beaten')}` };
+  if (d.setup.kind === 'solo') return { head: `${good}/${d.setup.total}`, text: `Maaleja ${good}, torjuttu ${count('save')}, ohi tai tolppaan ${count('miss')}, pallo ei edennyt ${count('halt')}` };
   return { head: `${good}/${d.setup.total}`, text: `Maaleja ${good}, torjuttu ${count('save')}, ohi, tolppaan tai blokkiin ${count('miss')}, pallo menetetty ${count('lost')}, ei vetoa ${count('kept')}` };
 }
 export function cleanDrill(v: unknown): DrillSetup {

@@ -4,17 +4,20 @@ import { ANCHOR, playerSprite, setKit } from './playerSprites.ts';
 import { LEVELS, type Level } from './sim.ts';
 import { FORMATS, createSeason, formatOf, myGame, opponentOf, scorers, simulateMine, table, winChance, type Kind, type Season } from './season.ts';
 import { ACTIONS, DEFAULT_KEYS, bind, helpLines, keyName, type Action } from './keys.ts';
+import { Capture, DEADS, bindName, bindPad, defaultSetup, padActions, padKey, padName, pressedNow, type Layout, type PadAction, type Raw } from './pad.ts';
+import { pickSeat, seatsFor, type Device, type Seats } from './seats.ts';
 import { KEEPER_CARD, PLACES, cleanPlayer, clearStats, defaultRoster, drawNames, setNumber, type Card } from './players.ts';
 import { P2P, cleanCode } from './p2p.ts';
 import { SHOWN } from './view.ts';
 import { CORNERS, DRILLS, TOTALS } from './drill.ts';
-import { VOLUMES, ADS, LEVEL_IDS, SPEED_IDS, SLOW, TIMES, VENUES, cleanName, defaultTimes, type Store } from './store.ts';
+import { FOULS, PENALTIES, VOLUMES, ADS, LEVEL_IDS, SPEED_IDS, SLOW, TIMES, VENUES, cleanName, defaultTimes, type Store, type Strict } from './store.ts';
 import type { Lobby, Options } from './room.ts';
 import { PATTERNS, PRESETS, STARTERS, RIVALS, SWATCHES, hasWidth, hex, inkOn, type Kit } from './teams.ts';
 
-export type Launch = { kind: 'single' } | { kind: 'drill' } | { kind: 'duel'; via: 'lan' | 'host' } | { kind: 'duel'; via: 'join'; code: string } | { kind: Kind };
-type Deps = { store: Store; save: () => boolean; apply: () => void; play: (launch: Launch) => void; resume: () => void; shownNow: () => number; quit: () => void; lan: boolean; lobbySend: (m: { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean }) => void };
-type Screen = 'main' | 'single' | 'drill' | 'cup' | 'league' | 'team' | 'clubs' | 'settings' | 'keys' | 'pause' | 'lobby' | 'start' | 'friend' | 'welcome';
+export type PadInfo = Raw & { index: number };
+export type Launch = { kind: 'single' } | { kind: 'local'; seats: Seats; rival: number } | { kind: 'drill' } | { kind: 'duel'; via: 'lan' | 'host' } | { kind: 'duel'; via: 'join'; code: string } | { kind: Kind };
+type Deps = { store: Store; save: () => boolean; apply: () => void; play: (launch: Launch) => void; resume: () => void; shownNow: () => number; pad: () => Raw | null; pads: () => PadInfo[]; online: () => boolean; duo: () => boolean; quit: () => void; lan: boolean; lobbySend: (m: { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean }) => void };
+type Screen = 'main' | 'single' | 'drill' | 'cup' | 'league' | 'team' | 'clubs' | 'settings' | 'keys' | 'pad' | 'pause' | 'lobby' | 'start' | 'duel' | 'welcome';
 
 type Child = Node | string | false | null;
 function h(tag: string, props: Record<string, unknown> = {}, ...children: Child[]): HTMLElement {
@@ -32,25 +35,31 @@ function h(tag: string, props: Record<string, unknown> = {}, ...children: Child[
 function recall(set?: string): string { try { if (set) sessionStorage.setItem('sabamestari-koodi', set); return sessionStorage.getItem('sabamestari-koodi') ?? ''; } catch { return ''; } }
 const SHOTS = [{ value: true, name: 'Nopeat' }, { value: false, name: 'Hitaat' }];
 const LEVEL_INFO: Record<Level, string> = {
-  easy: 'Rauhallinen vauhti, vastustaja antaa tilaa ja pallo on helppo riistää.',
-  normal: 'Hieman hitaampi peli ja tasainen vastus.',
+  easy: 'Rauhallinen vauhti. Vastustaja ei karvaa omalla neljännekselläsi ja taklaa harvoin. Omat pelaajat eivät väsy.',
+  normal: 'Hieman hitaampi peli ja tasainen vastus. Omat pelaajat väsyvät hitaasti.',
   hard: 'Täysi vauhti ja täysi vastus.',
   extreme: 'Vaikean vauhti, mutta kaikki on kovempaa: tarkat tuomarit, nopea väsyminen, paremmat maalivahdit ja vastustaja, joka karvaa tappiolla joukolla.',
 };
 
-export function createMenu({ store, save, apply, play, resume, shownNow, quit, lan, lobbySend }: Deps) {
+/** Ohjaimen napit: omat tai mallin mukaiset oletukset. */
+export const padSetup = (store: Store, p: Raw) => store.pads[p.id] ?? defaultSetup(p);
+
+export function createMenu({ store, save, apply, play, resume, shownNow, pad, pads, online, duo, quit, lan, lobbySend }: Deps) {
   const root = document.querySelector<HTMLElement>('#menu')!;
   let screen: Screen = 'main', picking = false, confirm = false, club = 0, tab: 'players' | 'kit' = 'players', chosen: Record<Kind, string> = { cup: 'cup8', league: 'sarja6' };
   let sure = false, news = '', board: 'games' | 'points' = 'games', mineOnly = false; // simuloinnin vahvistus ja tulos, turnauksen näkymä, pörssin rajaus
   let stored = true, home: 'main' | 'pause' | 'lobby' = 'main', lobby: Lobby | null = null, title = '', detail = '', leave = '';
   let code = '', typed = recall(), trouble = ''; // kaksinpelin koodi: oma ja kaverilta saatu
+  let where: 'local' | 'net' | 'lan' = 'local', seats: Seats | null = null, padList = ''; // kaksinpelin välilehti, itse valitut ohjaimet ja viimeksi nähdyt peliohjaimet
+  let part: 'match' | 'view' = 'match'; // asetusten välilehti
   let answer: (on: boolean) => void = () => {};
   let waiting: Action | null = null; // toiminto, jolle odotetaan uutta näppäintä
+  let asking: { list: PadAction[]; at: number; used: string[]; cap: Capture; note: string } | null = null, padWas = ''; // ohjaimen nappien asetus kesken
   const commit = () => { stored = save(); apply(); };
 
   function go(next: Screen) {
     screen = next === 'main' && !store.setup ? 'welcome' : next; // ensimmäisellä kerralla tehdään ensin oma joukkue
-    picking = false; confirm = false; sure = false; news = ''; waiting = null; render(false); }
+    picking = false; confirm = false; sure = false; news = ''; waiting = null; asking = null; render(false); }
   const button = (text: string, onclick: () => void, cls = '') => h('button', { onclick, class: cls, type: 'button' }, text);
   /** Rivi vaihtoehtoja, joista yksi on valittuna. */
   function choice<T>(label: string, options: { value: T; name: string }[], value: T, set: (v: T) => void, locked = false) {
@@ -60,6 +69,18 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
   }
   const levelRow = () => choice('Vaikeustaso', LEVEL_IDS.map((l) => ({ value: l, name: LEVELS[l].name })), store.level, (v) => { store.level = v; });
   const minutesRow = () => choice('Erän pituus', [1, 2, 3].map((m) => ({ value: m, name: `${m} min` })), store.minutes, (v) => { store.minutes = v; });
+  const slowRow = () => choice('Maalin hidastus', SLOW.map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), store.slow, (v) => { store.slow = v; });
+  /** two = kaksinpelin omat valinnat. */
+  const strictRows = (two: boolean) => { const f = two ? 'duoFoul' : 'foul', s = two ? 'duoStrict' : 'strict'; return [choice('Rikkeet', FOULS, store[f], (v) => { store[f] = v; }), choice('Jäähyt', PENALTIES, store[s], (v) => { store[s] = v; }), h('p', {}, strictInfo(store[f]))]; };
+  const strictInfo = (foul: Strict) => (foul === 'off' ? 'Rikkeitä ei vihelletä, joten jäähyjäkään ei tule.' : 'Rikkeet: kuinka herkästi tuomari viheltää. Jäähyt: kuinka herkästi rikkeestä joutuu jäähylle.');
+  /** Välilehdet näkymän yläreunassa. */
+  function tabs<T>(label: string, options: { value: T; name: string }[], value: T, set: (v: T) => void) {
+    return h('div', { class: 'tabs', role: 'group', 'aria-label': label }, ...options.map((o) => h('button', { type: 'button', 'aria-pressed': o.value === value ? 'true' : 'false', onclick: () => { set(o.value); } }, o.name)));
+  }
+  /** Manuaalivaihdon napit: näppäimistö ja liitetty ohjain. */
+  const manual = () => { const p = pad(); return `Manuaalivaihto (${keyName(store.keys.change)}${p ? `, ohjaimella ${padKey(p, padSetup(store, p), 'change')}` : ''}) toimii aina, myös automaattisten vaihtojen aikana. Sillä saat väsyneen pois ennen kuin hän hidastuu.`; };
+  const controlTabs = () => tabs('Ohjaus', [{ value: 'keys' as Screen, name: 'Näppäimistö' }, { value: 'pad' as Screen, name: 'Peliohjain' }], screen, (v) => go(v));
+  const control = () => go(pad() ? 'pad' : 'keys');
   const shownRow = () => choice('Kentästä näkyy', SHOWN.map((v) => ({ value: v, name: v === 0 ? 'Automaattinen' : v === 100 ? 'Koko kenttä' : `${v} %` })), store.shown, (v) => { store.shown = v; });
   const floorRow = () => choice('Kotihallin lattia', FLOORS.map((f, i) => ({ value: i, name: f.name })), store.floor, (v) => { store.floor = v; });
   const yesNo = [{ value: true, name: 'Päällä' }, { value: false, name: 'Pois' }];
@@ -77,11 +98,11 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
       h('h1', {}, 'SÄBÄMESTARI'),
       h('div', { class: 'list' },
         button('Yksittäinen ottelu', () => go('single'), 'big'),
+        button('Kaksinpeli', () => { trouble = ''; go('duel'); }, 'big'),
         button(store.seasons.cup && store.seasons.cup.winner === null ? 'Jatka turnausta' : 'Turnaus', () => go('cup'), 'big'),
         button(store.seasons.league && store.seasons.league.winner === null ? 'Jatka sarjaa' : 'Sarja', () => go('league'), 'big'),
-        button('Kaksinpeli', () => { trouble = ''; go('friend'); }, 'big'),
         button('Harjoittelu', () => go('drill'), 'big'),
-        button('Oma joukkue', () => go('team')), button('Joukkueet ja pelaajat', () => go('clubs')), button('Asetukset', () => go('settings')), button('Näppäimet', () => go('keys'))),
+        button('Oma joukkue', () => go('team')), button('Joukkueet ja pelaajat', () => go('clubs')), button('Asetukset', () => go('settings')), button('Ohjaus', control)),
       !stored && h('p', { class: 'warn' }, 'Selain ei salli tallennusta: valinnat unohtuvat, kun suljet sivun.'),
     ],
     single: () => [
@@ -111,21 +132,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     league: () => seasonView('league'),
     team: teamView,
     lobby: lobbyView,
-    friend: () => {
-      const join = () => { const c = cleanCode(typed); if (c) { recall(c); play({ kind: 'duel', via: 'join', code: c }); } else { trouble = `Koodissa on ${P2P.length} merkkiä. Tarkista se kaverilta.`; render(true); } };
-      return [
-        h('h2', {}, 'Kaksinpeli'), trouble !== '' && h('p', { class: 'warn', role: 'alert' }, trouble),
-        h('p', {}, 'Pelaa kaverin kanssa netin yli, kumpikin omalla koneellaan. Toinen luo pelin ja kertoo koodin, toinen liittyy sillä.'),
-        h('div', { class: 'list' }, button('Luo peli', () => play({ kind: 'duel', via: 'host' }), 'big go')),
-        h('form', { class: 'join', onsubmit: (e: Event) => { e.preventDefault(); join(); } },
-          h('label', { for: 'code' }, 'Kaverin koodi'),
-          h('input', { type: 'text', id: 'code', value: typed, maxlength: 9, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', oninput: (e: Event) => { typed = (e.target as HTMLInputElement).value; } }),
-          h('button', { type: 'submit' }, 'Liity peliin')),
-        lan && h('div', { class: 'list' }, button('Kotiverkossa ilman koodia', () => play({ kind: 'duel', via: 'lan' }))),
-        h('p', {}, 'Koneiden välille avataan suora yhteys, joten jaa koodi vain tutulle.'),
-        h('div', { class: 'foot' }, back()),
-      ];
-    },
+    duel: duelView,
     start: () => {
       const pick = (on: boolean) => () => { answer(on); go('main'); };
       return [h('h1', {}, 'SÄBÄMESTARI'), h('p', { class: 'mid' }, 'Pelataanko koko näytöllä?'),
@@ -136,33 +143,122 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     clubs: clubsView,
     pause: () => [
       h('h1', {}, title), detail !== '' && h('p', { class: 'mid' }, detail),
-      h('div', { class: 'list' }, button('Jatka peliä', resume, 'big go'), button('Asetukset', () => go('settings')), button('Näppäimet', () => go('keys')), button(leave, quit)),
+      h('div', { class: 'list' }, button('Jatka peliä', resume, 'big go'), button('Asetukset', () => go('settings')), button('Ohjaus', control), button(leave, quit)),
     ],
-    settings: () => [
-      h('h2', {}, 'Asetukset'), ...(home === 'main' ? [levelRow(), h('p', {}, LEVEL_INFO[store.level]), minutesRow(),
-        ...TIMES.map((t) => stepper(t.name, store.times[t.id], store.times[t.id] ? `${store.times[t.id]} s` : 'Pois', t.min, t.max, t.step, (v) => { store.times[t.id] = v; })),
-        h('div', { class: 'row' }, h('span', {}), h('div', { class: 'opts' }, button('Palauta oletusajat', () => { store.times = defaultTimes(); commit(); render(true); })))] : []),
-      shownRow(),
-      h('p', {}, `Osuus kentän pituudesta. Tässä ikkunassa näkyy nyt noin ${shownNow()} %.${store.shown && shownNow() > store.shown + 3 ? ' Lähemmäs ei pääse, koska kentän on mahduttava leveyteen.' : ''}`),
-      choice('Äänet', [0, ...VOLUMES].map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), store.muted ? 0 : store.volume, (v) => { store.muted = v === 0; if (v) store.volume = v; }),
-      choice('Vedot', SHOTS, store.fast, (v) => { store.fast = v; }),
-      choice('Maalin hidastus', SLOW.map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), store.slow, (v) => { store.slow = v; }),
-      choice('Vaihdot', [{ value: true, name: 'Automaattinen' }, { value: false, name: `Itse (${keyName(store.keys.change)})` }], store.autoLines, (v) => { store.autoLines = v; }),
-      floorRow(),
-      choice('Laita', BOARDS.map((f, i) => ({ value: i, name: f.name })), store.board, (v) => { store.board = v; }),
-      choice('Mainokset', yesNo, store.ads, (v) => { store.ads = v; }, !ADS),
-      choice('Näppäinohje pelissä', yesNo, store.help, (v) => { store.help = v; }),
-      h('p', {}, home === 'main' ? 'Jäähy ja loppuaika ovat todellisia sekunteja. Kesken olevassa turnauksessa ja sarjassa säilyvät niiden alussa valitut vaikeustaso ja erän pituus.' : 'Vaikeustason ja ajat voi vaihtaa vain päävalikossa.'),
-      h('div', { class: 'foot' }, back()),
-    ],
+    settings: () => {
+      const main = home === 'main';
+      return [
+        h('h2', {}, 'Asetukset'), tabs('Asetukset', [{ value: 'match' as const, name: 'Ottelu' }, { value: 'view' as const, name: 'Näkymä ja äänet' }], part, (v) => { part = v; render(true); }),
+        ...(part === 'match' ? [
+          ...(main ? [levelRow(), h('p', {}, LEVEL_INFO[store.level]), minutesRow()] : []),
+          ...(online() ? [] : strictRows(!main && duo())),
+          choice('Vedot', SHOTS, store.fast, (v) => { store.fast = v; }),
+          choice('Vaihdot', [{ value: true, name: 'Automaattinen' }, { value: false, name: 'Vain manuaalinen' }], store.autoLines, (v) => { store.autoLines = v; }),
+          h('p', {}, manual()),
+          ...(main ? [...TIMES.map((t) => stepper(t.name, store.times[t.id], store.times[t.id] ? `${store.times[t.id]} s` : 'Pois', t.min, t.max, t.step, (v) => { store.times[t.id] = v; })),
+            h('div', { class: 'row' }, h('span', {}), h('div', { class: 'opts' }, button('Palauta oletusajat', () => { store.times = defaultTimes(); commit(); render(true); })))] : []),
+          h('p', {}, main ? 'Jäähy ja loppuaika ovat todellisia sekunteja. Kesken olevassa turnauksessa ja sarjassa säilyvät niiden alussa valitut vaikeustaso ja erän pituus.'
+            : online() ? 'Rikkeiden ja jäähyjen herkkyyden valitsee ottelun luoja aulassa.' : duo() ? 'Rikkeet ja jäähyt koskevat tässä vain kaksinpeliä.' : 'Vaikeustason ja ajat voi vaihtaa vain päävalikossa.'),
+        ] : [
+          shownRow(),
+          h('p', {}, `Osuus kentän pituudesta. Tässä ikkunassa näkyy nyt noin ${shownNow()} %.${store.shown && shownNow() > store.shown + 3 ? ' Lähemmäs ei pääse, koska kentän on mahduttava leveyteen.' : ''}`),
+          choice('Äänet', [0, ...VOLUMES].map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), store.muted ? 0 : store.volume, (v) => { store.muted = v === 0; if (v) store.volume = v; }),
+          slowRow(), floorRow(),
+          choice('Laita', BOARDS.map((f, i) => ({ value: i, name: f.name })), store.board, (v) => { store.board = v; }),
+          choice('Mainokset', yesNo, store.ads, (v) => { store.ads = v; }, !ADS),
+          choice('Näppäinohje pelissä', yesNo, store.help, (v) => { store.help = v; }),
+        ]),
+        h('div', { class: 'foot' }, back()),
+      ];
+    },
     keys: () => [
-      h('h2', {}, 'Näppäimet'), h('p', {}, 'Valitse toiminto ja paina uutta näppäintä. Jos näppäin on jo käytössä, toiminnot vaihtavat paikkaa.'),
+      h('h2', {}, 'Ohjaus'), controlTabs(), h('p', {}, 'Valitse toiminto ja paina uutta näppäintä. Jos näppäin on jo käytössä, toiminnot vaihtavat paikkaa.'),
       h('div', { class: 'binds' }, ...ACTIONS.map((a) => h('button', { type: 'button', class: waiting === a.id ? 'wait' : '', onclick: () => { waiting = a.id; render(true); } },
         h('span', {}, a.name), h('b', {}, waiting === a.id ? 'Paina näppäintä...' : keyName(store.keys[a.id])!)))),
       h('div', { class: 'keys' }, ...helpLines(store.keys).map((t) => h('div', {}, t))),
       h('div', { class: 'foot' }, back(), button('Palauta oletukset', () => { store.keys = { ...DEFAULT_KEYS }; waiting = null; commit(); render(true); })),
     ],
+    pad: () => padView(),
   };
+
+  // ---------- Kaksinpeli ----------
+  function duelView(): Child[] {
+    const join = () => { const c = cleanCode(typed); if (c) { recall(c); play({ kind: 'duel', via: 'join', code: c }); } else { trouble = `Koodissa on ${P2P.length} merkkiä. Tarkista se kaverilta.`; render(true); } };
+    return [
+      h('h2', {}, 'Kaksinpeli'),
+      tabs('Missä pelataan', [{ value: 'local' as const, name: 'Samalla koneella' }, { value: 'net' as const, name: 'Netin yli' }, ...(lan ? [{ value: 'lan' as const, name: 'Kotiverkossa' }] : [])], where, (v) => { where = v; trouble = ''; render(true); }),
+      trouble !== '' && h('p', { class: 'warn', role: 'alert' }, trouble),
+      ...(where === 'local' ? localView() : where === 'lan' ? [
+        h('p', {}, 'Kaksi konetta samassa verkossa, ei koodia. Toinen kone avaa tämän koneen osoitteen, joka näkyy aulassa.'),
+        h('div', { class: 'foot' }, back(), button('Mene aulaan', () => play({ kind: 'duel', via: 'lan' }), 'go')),
+      ] : [
+        h('p', {}, 'Kumpikin pelaa omalla koneellaan. Toinen luo pelin ja kertoo koodin, toinen liittyy sillä.'),
+        h('div', { class: 'list' }, button('Luo peli', () => play({ kind: 'duel', via: 'host' }), 'big go')),
+        h('form', { class: 'join', onsubmit: (e: Event) => { e.preventDefault(); join(); } },
+          h('label', { for: 'code' }, 'Kaverin koodi'),
+          h('input', { type: 'text', id: 'code', value: typed, maxlength: 9, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', oninput: (e: Event) => { typed = (e.target as HTMLInputElement).value; } }),
+          h('button', { type: 'submit' }, 'Liity peliin')),
+        h('p', {}, 'Koneiden välille avataan suora yhteys, joten jaa koodi vain tutulle.'),
+        h('div', { class: 'foot' }, back()),
+      ]),
+    ];
+  }
+  /** Samalla koneella: kumpi pelaa milläkin. Ohjaimet tulevat näkyviin, kun niiden nappia painetaan. */
+  function localView(): Child[] {
+    const found = pads(), now = seatsFor(found, seats);
+    const devices: { value: Device; name: string }[] = [{ value: 'keys', name: 'Näppäimistö' }, ...found.map((p, i) => ({ value: p.index, name: found.length > 1 ? `Ohjain ${i + 1}` : 'Peliohjain' }))];
+    const seat = (side: keyof Seats, title: string, info: string) => h('div', { class: `player ${side}`, role: 'group', 'aria-label': title }, h('b', {}, title), h('small', {}, info),
+      h('div', { class: 'opts' }, ...devices.map((d) => h('button', { type: 'button', 'data-device': String(d.value), 'aria-pressed': now?.[side] === d.value ? 'true' : 'false',
+        onclick: () => { if (now) { seats = pickSeat(now, side, d.value); render(true); } } }, d.name))));
+    return [
+      found.length ? h('p', {}, found.length > 1 ? 'Valitse, kumpi pelaa milläkin. Ohjain vilahtaa vihreänä, kun painat sen nappia.' : 'Toinen pelaa näppäimistöllä ja toinen ohjaimella. Jos liität toisenkin ohjaimen, paina sen nappia.')
+        : h('p', { class: 'warn', role: 'status' }, 'Tarvitaan vähintään yksi peliohjain. Liitä se ja paina jotain sen nappia.'),
+      h('div', { class: 'players' }, seat('home', `Pelaaja 1: ${store.name}`, 'Keltainen rengas, hyökkää ylös'), seat('away', `Pelaaja 2: ${store.mate < 0 ? 'arvottu joukkue' : RIVALS[store.mate].name}`, 'Sininen rengas, hyökkää alas')),
+      h('label', { class: 'row' }, h('span', {}, 'Pelaajan 2 joukkue'), h('select', { onchange: (e: Event) => { store.mate = Number((e.target as HTMLSelectElement).value); commit(); render(true); } },
+        h('option', { value: -1, selected: store.mate < 0 }, 'Arvotaan'), ...RIVALS.map((r, i) => h('option', { value: i, selected: store.mate === i }, r.name)))),
+      minutesRow(), choice('Pelin nopeus', SPEED_IDS.map((v) => ({ value: v, name: SPEEDS[v] })), store.speed, (v) => { store.speed = v; }), ...strictRows(true), shownRow(),
+      h('p', {}, 'Molemmat joukkueet ovat yhtä vahvoja. Ottelu ei kerry pelaajien tilastoihin.'),
+      h('div', { class: 'foot' }, back(), h('button', { type: 'button', class: 'go', disabled: !now, onclick: () => { if (now) play({ kind: 'local', seats: now, rival: store.mate }); } }, 'Aloita ottelu')),
+    ];
+  }
+
+  // ---------- Peliohjain ----------
+  const setups = (p: Raw) => (store.pads[p.id] = structuredClone(padSetup(store, p)));
+  function ask(p: Raw, list: PadAction[]) { asking = { list, at: 0, used: [], cap: new Capture(), note: '' }; setups(p); render(true); }
+  /** Seuraava kysyttävä nappi. bind = null ohittaa. */
+  function answerPad(p: Raw, bind: string | null) {
+    const a = asking!, s = setups(p), id = a.list[a.at];
+    if (bind && a.used.includes(bind)) { a.note = `${bindName(p, bind)} on jo valittu. Paina toista nappia.`; a.cap = new Capture(); render(true); return; }
+    if (bind) { bindPad(s, id, bind); a.used.push(bind); }
+    a.note = ''; a.cap = new Capture();
+    if (++a.at >= a.list.length) asking = null;
+    commit(); render(true);
+  }
+  function padView(): Child[] {
+    const p = pad();
+    if (!p) return [
+      h('h2', {}, 'Ohjaus'), controlTabs(), h('p', { class: 'mid' }, 'Ohjainta ei ole vielä löytynyt. Liitä se USB-johdolla tai Bluetoothilla ja paina jotain sen nappia.'),
+      h('div', { class: 'keys' }, ...['Bluetooth: muodosta laitepari ensin Windowsin asetuksissa.', '8BitDo: käynnistä ohjain X-input-tilaan (SN30 Pro: Start + X), niin se näkyy Xbox-ohjaimena.',
+        'Langaton Xbox 360 -ohjain tarvitsee oman vastaanottimensa. Pelkkä latausjohto ei riitä.', 'Napit voi asettaa tässä näkymässä heti, kun ohjain löytyy.'].map((t) => h('div', {}, t))),
+      h('div', { class: 'foot' }, back()),
+    ];
+    const s = padSetup(store, p), list = padActions(s.layout), a = asking, now = a && list.find((x) => x.id === a.list[a.at]);
+    const layout = (v: Layout) => { store.pads[p.id] = { ...defaultSetup(p, v), dead: s.dead }; asking = null; };
+    return [
+      h('h2', {}, 'Ohjaus'), controlTabs(), pads().length > 1 && h('p', {}, 'Säädettävä ohjain vaihtuu, kun painat toisen ohjaimen nappia. Kaksi samanmallista ohjainta käyttää samoja asetuksia.'), h('p', {}, h('b', {}, padName(p.id)), '. ', h('span', { class: 'live' }, 'Paina nappeja: ne syttyvät alla.')),
+      now ? h('div', { class: 'asking' }, h('small', {}, a.list.length > 1 ? `${a.at + 1} / ${a.list.length}` : 'Uusi nappi'), h('b', {}, `Paina nappia: ${now.name}`), a.note !== '' && h('small', { class: 'warn' }, a.note),
+        h('div', { class: 'opts' }, a.list.length > 1 && button('Ohita (hiirellä)', () => answerPad(p, null)), button('Lopeta (Esc)', () => { asking = null; render(true); })))
+        : h('div', { class: 'opts' }, button('Aseta kaikki yksi kerrallaan', () => ask(p, list.map((x) => x.id)), 'go'), button('Palauta oletukset', () => { delete store.pads[p.id]; commit(); render(true); })),
+      choice('Ohjaimen napit', [{ value: 'full' as Layout, name: 'Tavallinen' }, { value: 'two' as Layout, name: 'Kaksi nappia' }], s.layout, layout),
+      choice('Tatti', DEADS, s.dead, (v) => { setups(p).dead = v; }),
+      h('div', { class: 'binds' }, ...list.map((x) => h('button', { type: 'button', 'data-pad': x.id, class: now?.id === x.id ? 'wait' : '', onclick: () => ask(p, [x.id]) },
+        h('span', {}, x.name), h('b', {}, now?.id === x.id ? 'Paina nappia...' : s.binds[x.id].map((k) => bindName(p, k)).join(' tai ') || (['up', 'down', 'left', 'right'].includes(x.id) ? 'Tatti tai risti' : '-'))))),
+      h('div', { class: 'keys' }, ...(s.layout === 'two' ? ['Toinen taso pohjassa: syöttö = ilmasyöttö, veto = harhautus ja riisto, tauko = vaihto', 'Spurtti: näpäytä samaa suuntaa kahdesti ja pidä pohjassa']
+        : ['Tatti ja ristiohjain toimivat aina rinnakkain', ...(s.binds.sprint.length ? [] : ['Spurtti: näpäytä samaa suuntaa kahdesti ja pidä pohjassa'])]).map((t) => h('div', {}, t)),
+        h('div', {}, 'Valikoissa: syöttönappi valitsee, vetonappi palaa')),
+      h('div', { class: 'foot' }, back()),
+    ];
+  }
 
   const SPEEDS: Record<Level, string> = { easy: 'Rauhallinen', normal: 'Normaali', hard: 'Nopea', extreme: 'Nopea' };
   /** Kaksinpelin aula: joukkueet, luojan asetukset ja kuittaus. Tiedot tulevat palvelimelta. */
@@ -175,17 +271,18 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     return [
       h('h2', {}, 'Kaksinpeli'), l.left && h('p', { class: 'warn' }, 'Toinen pelaaja lopetti ottelun.'),
       h('div', { class: 'seats' }, seat('Sinä', l.me), seat('Vastustaja', l.foe)),
-      !l.foe && code !== '' && h('p', {}, 'Kerro kaverille tämä koodi. Hän avaa pelin, valitsee Kaksinpeli ja kirjoittaa koodin:'),
+      !l.foe && code !== '' && h('p', {}, 'Kerro kaverille tämä koodi. Hän avaa pelin, valitsee Kaksinpeli, Netin yli ja kirjoittaa koodin:'),
       !l.foe && code !== '' && h('p', { class: 'url code' }, code),
-      !l.foe && code === '' && h('p', {}, l.urls.length ? 'Avaa toisella koneella tämä osoite ja valitse päävalikosta Kaksinpeli:' : 'Avaa peli toisessa ikkunassa ja valitse päävalikosta Kaksinpeli.'),
+      !l.foe && code === '' && h('p', {}, l.urls.length ? 'Avaa toisella koneella tämä osoite ja valitse Kaksinpeli, Kotiverkossa:' : 'Avaa peli toisessa ikkunassa ja valitse Kaksinpeli, Kotiverkossa.'),
       !l.foe && l.urls.length > 0 && h('p', { class: 'url' }, l.urls.join('  tai  ')),
       row('Erän pituus', [1, 2, 3].map((m) => ({ value: m, name: `${m} min` })), o.minutes, (minutes) => ({ minutes })),
       row('Pelin nopeus', SPEED_IDS.map((v) => ({ value: v, name: SPEEDS[v] })), o.level, (level) => ({ level })),
       row('Vedot', SHOTS, o.fast, (fast) => ({ fast })),
       row('Maalin hidastus', SLOW.map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), o.slow, (slow) => ({ slow })),
+      row('Rikkeet', FOULS, o.foul ?? 'normal', (foul) => ({ foul })), row('Jäähyt', PENALTIES, o.strict ?? 'normal', (strict) => ({ strict })),
       h('p', {}, l.host ? 'Sinä valitset asetukset. Muutos peruu molempien kuittaukset.' : 'Ottelun luoja valitsee asetukset.'),
       shownRow(), h('p', {}, 'Kentästä näkyy koskee vain omaa näyttöäsi, joten kumpikin valitsee sen itse.'),
-      h('div', { class: 'foot' }, button('Päävalikko', quit, 'back'), button('Asetukset', () => go('settings')), button('Näppäimet', () => go('keys')),
+      h('div', { class: 'foot' }, button('Päävalikko', quit, 'back'), button('Asetukset', () => go('settings')), button('Ohjaus', control),
         l.foe && button(l.me.ok ? 'Peru valmius' : 'Valmis', () => lobbySend({ t: 'ok', on: !l.me.ok }), l.me.ok ? '' : 'go')),
     ];
   }
@@ -355,7 +452,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     const at = keep ? items().indexOf(document.activeElement as HTMLElement) : -1, top = keep ? root.scrollTop : 0;
     root.replaceChildren(h('div', { class: `panel ${screen}` }, ...views[screen]()));
     root.scrollTop = top;
-    (at >= 0 ? items()[at] : root.querySelector<HTMLElement>('.go') ?? items()[0])?.focus({ preventScroll: true });
+    (at >= 0 ? items()[at] : root.querySelector<HTMLElement>('.tabs [aria-pressed=true]') ?? root.querySelector<HTMLElement>('.go:enabled') ?? items()[0])?.focus({ preventScroll: true });
   }
   addEventListener('keydown', (e) => {
     if (root.hidden) return;
@@ -368,20 +465,27 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
       render(true);
       return;
     }
+    if (asking && e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); asking = null; render(true); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const typing = document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'text';
     if (screen === 'pause' && !e.repeat && (e.code === 'Escape' || e.code === store.keys.pause)) { e.preventDefault(); e.stopImmediatePropagation(); resume(); return; }
     if (e.key === 'Escape' && screen !== home && !typing) { e.preventDefault(); e.stopImmediatePropagation(); go(home); return; }
-    const el = document.activeElement as HTMLElement, list = items(), text = el instanceof HTMLInputElement || el instanceof HTMLSelectElement;
+    const el = document.activeElement as HTMLElement, text = el instanceof HTMLInputElement || el instanceof HTMLSelectElement;
     const by = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
     if (!by || (text && !(el instanceof HTMLInputElement && e.key.match(/Up|Down/)))) return;
     e.preventDefault();
-    let i = list.indexOf(el);
-    const row = (n: number) => list[n]?.closest('.opts') ?? list[n];
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { const from = row(i); do i += by; while (list[i] && row(i) === from); } // seuraava rivi
+    move(e.key, by);
+  });
+  /** Kohdistus seuraavaan nappiin tai riviin. */
+  function move(key: string, by: number) {
+    const list = items();
+    let i = list.indexOf(document.activeElement as HTMLElement);
+    if (i < 0 && by < 0) i = 0;
+    const row = (n: number) => list[n]?.closest('.opts,.tabs') ?? list[n];
+    if (key === 'ArrowDown' || key === 'ArrowUp') { const from = row(i); do i += by; while (list[i] && row(i) === from); } // seuraava rivi
     else i += by;
     list[(i + list.length) % list.length]?.focus();
-  });
+  }
 
   root.addEventListener('pointerdown', () => { if (waiting) { waiting = null; render(true); } });
   return {
@@ -389,7 +493,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
     /** Piirrä valikko uudelleen, jos asetus muuttui muualta. */
     refresh() { if (screen === 'settings' && !root.hidden) render(true); },
     /** Kaksinpelin valinta. text = miksi edellinen yritys ei onnistunut. */
-    friend(text: string) { trouble = text; go('friend'); },
+    friend(text: string) { trouble = text; where = 'net'; go('duel'); },
     /** Avauskysymys: koko näyttö vai ikkuna. */
     askFull(then: (on: boolean) => void) { answer = then; go('start'); },
     /** Läpinäkyvä valikko pelin päälle: tauko tai erätauko. */
@@ -400,7 +504,45 @@ export function createMenu({ store, save, apply, play, resume, shownNow, quit, l
       const fresh = root.hidden || home !== 'lobby', came = !lobby?.foe && l.foe; lobby = l; home = 'lobby'; root.hidden = false; document.body.classList.add('menu'); document.body.classList.remove('pausing');
       if (fresh) go('lobby'); else if (screen === 'lobby') render(!came);
     },
-    close() { root.hidden = true; waiting = null; document.body.classList.remove('menu', 'pausing'); },
+    /** Ohjaimen askel valikossa: suunta, valinta tai paluu. */
+    padMove(dir: 'up' | 'down' | 'left' | 'right') {
+      if (waiting || asking) return;
+      const el = document.activeElement, by = dir === 'up' || dir === 'left' ? -1 : 1;
+      if (el instanceof HTMLSelectElement && by && (dir === 'left' || dir === 'right')) {
+        const n = Math.max(0, Math.min(el.options.length - 1, el.selectedIndex + by));
+        if (n !== el.selectedIndex) { el.selectedIndex = n; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        return;
+      }
+      move({ up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' }[dir], by);
+    },
+    padOk() {
+      if (waiting || asking) return;
+      const el = document.activeElement as HTMLElement, list = items();
+      if (!list.includes(el)) list[0]?.focus(); else if (el instanceof HTMLButtonElement) el.click();
+    },
+    padBack() {
+      if (asking) return;
+      if (waiting) { waiting = null; render(true); } else if (screen === 'pause') resume(); else if (screen !== home) go(home);
+    },
+    /** Joka ruudunpäivityksellä: ohjaimen löytyminen, painetut napit ja asetuksen eteneminen. */
+    padLive(p: Raw | null) {
+      if (root.hidden) return;
+      if (screen === 'duel' && where === 'local') {
+        const found = pads(), list = found.map((q) => `${q.index}${q.id}`).join();
+        if (list !== padList) { padList = list; render(true); }
+        for (const q of found) root.querySelectorAll(`[data-device="${q.index}"]`).forEach((b) => b.classList.toggle('lit', q.buttons.some((k) => k.pressed)));
+        return;
+      }
+      if (screen !== 'pad') return;
+      if ((p?.id ?? '') !== padWas) { padWas = p?.id ?? ''; asking = null; render(true); }
+      if (!p) return;
+      if (asking) { const got = asking.cap.next(p); if (got) { answerPad(p, got); return; } }
+      const now = pressedNow(p), s = padSetup(store, p), line = root.querySelector('.live'), text = now.length ? `Painettuna: ${now.map((k) => bindName(p, k)).join(', ')}` : 'Paina nappeja: ne syttyvät alla.';
+      if (line && line.textContent !== text) line.textContent = text;
+      root.querySelectorAll<HTMLElement>('[data-pad]').forEach((b) => b.classList.toggle('lit', s.binds[b.dataset.pad as PadAction].some((k) => now.includes(k))));
+    },
+    get isAsking() { return asking !== null; },
+    close() { root.hidden = true; waiting = null; asking = null; document.body.classList.remove('menu', 'pausing'); },
     get isOpen() { return !root.hidden; },
   };
 }

@@ -86,6 +86,8 @@ export function aiCommand(w: World, i: number): Command {
     return r.team === p.team || !w.ai ? attackShape(w, p) : defend(w, p, null);
   }
   if (owner === p) return carrier(w, p);
+  const calm = yielded(w, p);
+  if (calm) return screen(w, p, calm);
   if (w.setPlay?.rusher === i && (!owner || owner.team !== p.team) && (b.kind !== 'loose' || owner)) return rush(w, p, w.players[w.setPlay.target]);
   if (w.setPlay?.cutter === i && !owner && b.kind === 'pass') {
     // Syötön lukenut puolustaja: suorinta tietä syöttölinjalle ja riisto, kun pallo tulee kohdalle
@@ -94,6 +96,7 @@ export function aiCommand(w: World, i: number): Command {
     if (dist(p, b) < 2.6 && p.pokeWait <= 0) cmd.act = 'poke';
     return cmd;
   }
+  if (CHASE.on && w.ai && !p.changing && fetcher(w, p.team) === p) return fetch(w, p);
   if (w.passTarget === i && !owner) return receive(w, p);
   if (p.changing) return goTo(p, BENCH_DOOR.x, BENCH_DOOR.y * flip(p.team), 2);
   if (!w.ai) return attackShape(w, p);
@@ -110,6 +113,40 @@ export function aiCommand(w: World, i: number): Command {
   }
   if (cut) return { ...defend(w, p, owner), act: 'poke' };
   return side === p.team ? attackShape(w, p) : midRetreat(w, p) ?? defend(w, p, owner);
+}
+
+/** Helpolla tasolla vastustaja antaa pelata pallon rauhassa ylös omalta neljännekseltä. Palauttaa pallollisen (tai syötön saajan), jota ei saa lähestyä. */
+export const QUARTER = 10;
+function yielded(w: World, p: Player): Player | null {
+  const b = w.ball;
+  if (p.team !== 'away' || !w.ai || p.changing || padOf(w, 'away') || !levelOf(w).room || b.y < QUARTER || stray(w)) return null;
+  const i = b.owner ?? (b.kind === 'pass' && b.last === 'home' ? w.passTarget : null), o = i === null ? null : w.players[i];
+  return o && o.team === 'home' && o.y > QUARTER - 1 ? o : null;
+}
+/** Etäisyyden päästä: kaksi lähintä peittää syöttölinjoja, muut pitävät puolustusmuodon. */
+function screen(w: World, p: Player, foe: Player): Command {
+  const b = w.ball, room = levelOf(w).room + 0.4, d = dist(p, foe) || 1e-6;
+  const cut = b.owner === null && dist(p, b) < 2.6 && p.pokeWait <= 0 && random(w) < AI.cutRate * drive(w, p) * DT;
+  let cmd: Command;
+  if (d < room) { // liian lähellä: poispäin ja kohti omaa päätä
+    const to = unit({ x: (p.x - foe.x) / d, y: (p.y - foe.y) / d - 0.7 });
+    cmd = goTo(p, clamp(foe.x + to.x * (room + 1), -9, 9), foe.y + to.y * (room + 1), 99, 0.1, 1);
+  } else {
+    const near = skaters(w, p.team).filter((q) => !q.changing && q.down <= 0).sort((a, c) => dist(a, foe) - dist(c, foe)), rank = near.indexOf(p);
+    // Linjat kahteen lähimpään syöttökohteeseen
+    const lanes = skaters(w, 'home').filter((q) => q !== foe && !q.changing && dist(q, foe) > room && q.y < foe.y + 1).sort((a, c) => dist(a, foe) - dist(c, foe)).slice(0, 2)
+      .map((q) => { const u = unit({ x: q.x - foe.x, y: q.y - foe.y }), l = Math.min(room + 0.6, dist(q, foe) * 0.8 + 0.6); return { x: foe.x + u.x * Math.max(room, l), y: foe.y + u.y * Math.max(room, l) }; });
+    if (rank >= 0 && rank < lanes.length) {
+      const swap = lanes.length > 1 && dist(near[0], lanes[1]) + dist(near[1], lanes[0]) < dist(near[0], lanes[0]) + dist(near[1], lanes[1]);
+      const at = lanes[swap ? 1 - rank : rank];
+      cmd = goTo(p, at.x, at.y, 5, 0.2, 1);
+    } else cmd = midRetreat(w, p) ?? defend(w, p, null);
+    // Ei kohti pallollista rajan yli
+    const ux = (foe.x - p.x) / d, uy = (foe.y - p.y) / d, into = cmd.x * ux + cmd.y * uy;
+    if (d < room + 0.8 && into > 0) { cmd.x -= ux * into; cmd.y -= uy * into; }
+  }
+  cmd.act = cut ? 'poke' : undefined;
+  return cmd;
 }
 
 /** Muurista irronnut: vastaanottajan ja maalin väliin ja polvelle, kun veto on tulossa. */
@@ -142,6 +179,56 @@ export function receive(w: World, p: Player): Command {
   if (w.passPoint && (b.lob || away > 4)) return goTo(p, w.passPoint.x, w.passPoint.y - (b.lob ? 0.5 * -flip(p.team) : 0), 1.5, 0.15, 0.8);
   if (!w.passPoint && away > 6) return { x: 0, y: 0, sprint: false };
   return goTo(p, b.x + b.vx * lead, b.y + b.vy * lead, 1.5, 0.15, 0.8);
+}
+
+/** Irtopallo: lähin oma pelaaja hakee sen aina itse. on = false palauttaa entisen. calm = laukaus on tätä hitaampana irtopallo (m/s), near = ohjattava on jo pallolla (m). */
+export const CHASE = { on: true, calm: 9, near: 1.3, closing: 1.5, gain: 1.5 };
+/** Onko pallo irti niin, ettei se ole menossa kenellekään? Koskee myös kimmonneita laukauksia ja ohi menneitä syöttöjä. */
+export function stray(w: World): boolean {
+  const b = w.ball;
+  if (b.owner !== null || w.restart || w.draw || w.goalTimer > 0) return false;
+  if (b.kind === 'loose') return true;
+  const v = Math.hypot(b.vx, b.vy);
+  if (b.kind === 'shot') return v < CHASE.calm || b.vy * flip(b.last) > 0; // hidastunut tai kimmonnut poispäin maalista
+  if (b.lob || b.rim > 0) return false;
+  if (w.passTarget === null) return true;
+  const q = w.players[w.passTarget], d = dist(q, b);
+  return d > 1.5 && (v < 3 || (b.vx * (q.x - b.x) + b.vy * (q.y - b.y)) / d < 0);
+}
+/** Missä pallo on, kun pelaaja ehtii sen luo. */
+function meetBall(w: World, p: Player) {
+  const b = w.ball;
+  let at = { x: b.x, y: b.y };
+  for (let n = 0; n < 3; n++) { const t = Math.min(1.5, dist(p, at) / 7), k = (1 - Math.exp(-0.9 * t)) / 0.9; at = { x: clamp(b.x + b.vx * k, -9.7, 9.7), y: clamp(b.y + b.vy * k, -19.7, 19.7) }; }
+  return at;
+}
+/** Irtopallon hakija: lähin oma. Ihmisen ohjaama kelpaa vain, jos hän on lähempänä ja jo menossa pallolle. */
+function fetcher(w: World, team: Team): Player | null {
+  if (!stray(w)) return null;
+  const c = human(w, team), reach = (p: Player) => dist(p, meetBall(w, p)), aimed = w.passTarget;
+  let best = 1e9, pick: Player | null = null;
+  for (const p of skaters(w, team)) {
+    const i = w.players.indexOf(p);
+    if (p.changing || p.stun > 0 || p.down > 0 || p.tackle || (i === c && i !== aimed)) continue;
+    const d = reach(p) - (i === aimed ? CHASE.gain : 0); // syötön saaja jatkaa, ellei joku ole selvästi lähempänä
+    if (d < best) { best = d; pick = p; }
+  }
+  const me = c >= 0 && c !== aimed ? w.players[c] : null;
+  if (me && me.down <= 0 && me.stun <= 0 && !me.changing && reach(me) < best) {
+    const b = w.ball, d = dist(me, b) || 1e-6, closing = ((me.vx - b.vx) * (b.x - me.x) + (me.vy - b.vy) * (b.y - me.y)) / d;
+    if (d < CHASE.near || (closing > CHASE.closing && (me.vx * (b.x - me.x) + me.vy * (b.y - me.y)) / d > 0.5)) return null;
+  }
+  return pick;
+}
+/** Juoksu irtopallolle. Maalin ympäri, ei läpi. */
+function fetch(w: World, p: Player): Command {
+  let to = meetBall(w, p);
+  const s = Math.sign(to.y), deep = (q: { y: number }) => q.y * s > GOAL.line + 0.2;
+  if (deep(to) !== deep(p) && Math.abs(p.y - to.y) > 0.5) {
+    const x = p.x + ((to.x - p.x) * (s * (GOAL.line + 0.4) - p.y)) / (to.y - p.y), side = Math.sign(x) || 1;
+    if (Math.abs(x) < GOAL.halfW + 0.5 && Math.abs(p.y) > GOAL.line - 6) to = { x: side * (GOAL.halfW + 1), y: s * (GOAL.line + 0.4) };
+  }
+  return goTo(p, to.x, to.y, 2.5, 0.05, 0.3);
 }
 
 /** Pallon hakijat lähimmästä alkaen. Ihminen hakee pallon, jos on suunnilleen lähin. */
@@ -203,8 +290,8 @@ function defend(w: World, p: Player, owner: Player | null): Command {
     if (dist(p, b) < 1.5 && p.pokeWait <= 0 && p.stun <= 0 && random(w) < rate * DT) cmd.act = 'poke';
     else if (near < 2.1 && p.tackleWait <= 0 && p.stun <= 0 && !carrierFoe.deke) {
       const away = !padOf(w, p.team), side = Math.abs(Math.sin(Math.atan2(p.y - carrierFoe.y, p.x - carrierFoe.x) - carrierFoe.facing));
-      if (side > 0.7 && random(w) < (away ? AI.shoulderRate : AI.mateShoulderRate) * drive(w, p) * DT) cmd.act = 'shoulder';
-      else if (away && random(w) < AI.hardRate * drive(w, p) * (carrierFoe.y * m > 8 ? 2 : 1) * DT) cmd.act = 'hard';
+      if (side > 0.7 && random(w) < (away ? AI.shoulderRate * levelOf(w).tackle : AI.mateShoulderRate) * drive(w, p) * DT) cmd.act = 'shoulder';
+      else if (away && random(w) < AI.hardRate * levelOf(w).tackle * drive(w, p) * (carrierFoe.y * m > 8 ? 2 : 1) * DT) cmd.act = 'hard';
     }
     return cmd;
   }

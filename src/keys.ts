@@ -5,7 +5,7 @@ export const DEFAULT_KEYS: Keys = { up: 'ArrowUp', down: 'ArrowDown', left: 'Arr
 export const ACTIONS: { id: Action; name: string }[] = [
   { id: 'up', name: 'Ylös' }, { id: 'down', name: 'Alas' }, { id: 'left', name: 'Vasemmalle' }, { id: 'right', name: 'Oikealle' },
   { id: 'pass', name: 'Maasyöttö, pelaajan vaihto, aloitus' }, { id: 'lob', name: 'Ilmasyöttö' }, { id: 'shoot', name: 'Veto, kova taklaus' },
-  { id: 'deke', name: 'Harhautus, riisto, blokki' }, { id: 'sprint', name: 'Spurtti, olkapäätaklaus' }, { id: 'change', name: 'Vaihto penkiltä' }, { id: 'pause', name: 'Tauko' },
+  { id: 'deke', name: 'Harhautus, riisto, blokki, pelaajan vaihto' }, { id: 'sprint', name: 'Spurtti, olkapäätaklaus' }, { id: 'change', name: 'Manuaalivaihto penkiltä' }, { id: 'pause', name: 'Tauko' },
 ];
 const NAMES: Record<string, string> = {
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Tab: 'Tab', Space: 'Välilyönti', Enter: 'Enter', Backspace: 'Askelpalautin', CapsLock: 'Caps Lock',
@@ -37,7 +37,7 @@ export function helpLines(keys: Keys): string[] {
     `${move}: liiku ja tähtää, ${n('sprint')}: spurtti`, `${n('sprint')} pallollista päin: olkapäätaklaus`,
     `${n('pass')}: syöttö omalle, pitkä: laitaan tai tilaan`, `${n('pass')} ilman palloa: vaihda, pohjassa: vartioi`, `${n('pass')}, kun maalivahdilla on pallo: syöttö`,
     `${n('lob')}: ilmasyöttö omalle, pitkä: yli puoli kenttää`, `${n('shoot')}: veto, tarkin merkkiviivojen kohdalla`, `${n('shoot')} paikaltaan tai sivulta tulevaan syöttöön: lämäri`, `Vedon peruminen: ${n('pass')} syöttää, ${n('deke')} harhauttaa`,
-    `${n('shoot')} ilman palloa: kova taklaus`, `${n('deke')}: spin-o-rama, pitkä: kärkiveivi`, `${n('deke')} ilman palloa: riisto ja syötönkatko`, `${n('deke')} pohjassa kauempana: blokkaa veto polvi maassa`,
-    `${n('change')}: vaihda väsynein, vaparissa koko kentällinen`, `${n('pause')} / Esc: tauko`, `Aloitus: valitse suunta, ${n('pass')} heti pillistä`,
+    `${n('shoot')} ilman palloa: kova taklaus pallolliseen`, `${n('shoot')} kahdesti maalin takana: ilmaveivi`, `${n('deke')}: spin-o-rama, pitkä: kärkiveivi`, `${n('deke')} ilman palloa: riisto ja syötönkatko, kaukana vaihto`, `${n('deke')} pohjassa kauempana: blokkaa veto polvi maassa`,
+    `${n('change')}: manuaalivaihto, väsynein pois, vaparissa koko kentällinen`, `${n('pause')} / Esc: tauko`, `Aloitus: valitse suunta, ${n('pass')} heti pillistä`,
   ];
 }

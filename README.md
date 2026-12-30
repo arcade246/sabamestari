@@ -5,8 +5,8 @@ Selaimessa pelattava salibandypeli 90-luvun hengessä. Tarvitset näppäimistön
 ## Kaksinpeli kaverin kanssa
 
 1. Kumpikin avaa pelin omalla koneellaan.
-2. Toinen valitsee **Kaksinpeli** ja **Luo peli** ja kertoo näkyvän viiden merkin koodin kaverille.
-3. Kaveri valitsee **Kaksinpeli**, kirjoittaa koodin ja painaa **Liity peliin**.
+2. Toinen valitsee **Kaksinpeli**, **Netin yli** ja **Luo peli** ja kertoo näkyvän viiden merkin koodin kaverille.
+3. Kaveri valitsee **Kaksinpeli** ja **Netin yli**, kirjoittaa koodin ja painaa **Liity peliin**.
 4. Kun molemmat painavat **Valmis**, ottelu alkaa.
 
 Pelin luojan selain pyörittää ottelua, joten hänen sivunsa pitää olla auki koko pelin ajan. Koodi on voimassa niin kauan kuin peli on auki.

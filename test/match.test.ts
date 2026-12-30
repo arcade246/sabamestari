@@ -100,7 +100,7 @@ test('väsynyt vaihtuu itsestään, asetuksella pois', () => {
   assert.equal(play(true, 0.4, 10), 0); // ei oman pään puolustuksessa
 });
 
-test('automaattivaihto pitää kentällisen pirteänä ilman Tabia', () => {
+test('automaattivaihto pitää kentällisen pirteämpänä kuin pelkkä pakkovaihto', () => {
   const low = (auto: boolean) => {
     const w = createWorld(); w.autoLines = auto; w.seed = 4242; let t = 0, n = 0, swaps = 0, was = w.players[0].number;
     for (let k = 0; k < 3 * 3600 && !w.over; k++) {
@@ -114,8 +114,8 @@ test('automaattivaihto pitää kentällisen pirteänä ilman Tabia', () => {
   };
   const on = low(true), off = low(false);
   console.log('vaihdot', JSON.stringify({ on, off }));
-  assert.ok(on.swaps >= 2 && on.mean > off.mean + 0.1);
-  assert.equal(off.swaps, 0);
+  assert.ok(on.swaps >= 2 && on.mean > off.mean + 0.02);
+  assert.ok(off.swaps >= 1 && off.swaps < on.swaps); // itse vaihdettaessa vain punaisella olevat pakotetaan vaihtoon
 });
 
 test('aloituksen laskuri alkaa vasta, kun kaikki ovat juosseet paikoilleen', () => {

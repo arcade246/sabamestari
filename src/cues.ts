@@ -37,7 +37,7 @@ export class Ears {
       case 'tackle': case 'bump': add('tackle', e.type === 'bump' ? 0.5 : 1); break;
       case 'steal': case 'cut': add('steal'); break;
       case 'out': case 'late': case 'early': case 'nogoal': case 'foul': case 'injury': add('whistle', 0.8, 0); break;
-      case 'penalty': add('long', 0.9, 0); break;
+      case 'penalty': case 'mouth': add('long', 0.9, 0); break;
     }
     if (now.stage === 'live' && a.stage !== 'live') add('whistle', 0.9, 0);
     if ((now.rest && !a.rest) || (now.over && !a.over)) add('end', 1, 0);

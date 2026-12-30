@@ -76,11 +76,11 @@ const swap = <T>(r: Record<Team, T>): Record<Team, T> => ({ home: r.away, away: 
 
 function turnPlayer(p: Player): Player {
   return { ...at(p), team: foe(p.team), homeX: -p.homeX, homeY: -p.homeY, vx: -p.vx, vy: -p.vy, facing: half(p.facing),
-    swing: p.swing && { ...p.swing, dir: half(p.swing.dir) }, deke: p.deke && { ...p.deke, dir: half(p.deke.dir) },
+    swing: p.swing && { ...p.swing, dir: half(p.swing.dir) }, hook: p.hook && { ...p.hook, side: -p.hook.side as 1 | -1, from: at(p.hook.from) }, deke: p.deke && { ...p.deke, dir: half(p.deke.dir) },
     tackle: p.tackle && { ...p.tackle, dir: half(p.tackle.dir), target: slot(p.tackle.target) } };
 }
 const turnPad = (c: Pad): Pad => ({
-  controlled: slot(c.controlled), autoLines: c.autoLines, prev: { ...c.prev, x: -(c.prev.x ?? 0), y: -(c.prev.y ?? 0) }, spin: c.spin, stealTap: c.stealTap, tackleTap: c.tackleTap, kneel: c.kneel, guard: c.guard, switched: c.switched,
+  twice: c.twice, controlled: slot(c.controlled), autoLines: c.autoLines, prev: { ...c.prev, x: -(c.prev.x ?? 0), y: -(c.prev.y ?? 0) }, spin: c.spin, stealTap: c.stealTap, tackleTap: c.tackleTap, kneel: c.kneel, guard: c.guard, switched: c.switched,
   hold: c.hold && { ...c.hold, aim: at(c.hold.aim) }, volley: c.volley && { ...c.volley, aim: at(c.volley.aim) }, glide: c.glide && { ...c.glide, from: c.glide.from && at(c.glide.from) },
   ready: c.ready && { ...c.ready, slot: slot(c.ready.slot), from: { ...c.ready.from, vx: -c.ready.from.vx, vy: -c.ready.from.vy }, hold: at(c.ready.hold) },
   settle: c.settle && { ...c.settle, slot: slot(c.settle.slot), hold: at(c.settle.hold) },
@@ -89,7 +89,7 @@ const turnPad = (c: Pad): Pad => ({
 export function turnWorld(w: World): World {
   const r = w.restart, s = w.setPlay, d = w.draw, b = w.ball;
   return { ...w, ...turnPad(w.guest ?? w), guest: turnPad(w),
-    players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls),
+    players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls), solo: w.solo && { ...w.solo, team: w.solo.team === 'home' ? 'away' : 'home', slot: slot(w.solo.slot) }, gab: { ...w.gab, now: w.gab.now && { ...w.gab.now, slot: slot(w.gab.now.slot) } },
     chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
     ball: { ...at(b), vx: -b.vx, vy: -b.vy, last: foe(b.last), owner: slot(b.owner), shot: b.shot && { ...b.shot, team: foe(b.shot.team) } },
     ref: { ...at(w.ref), vx: -w.ref.vx, vy: -w.ref.vy, facing: half(w.ref.facing), side: -w.ref.side as 1 | -1 },

@@ -69,14 +69,14 @@ test('katkos: ottelu odottaa, oma avain palauttaa paikan, muuten paikka vapautuu
 
 test('aula: luoja valitsee asetukset, muutos peruu kuittaukset ja luojan lähtiessä toinen jatkaa', () => {
   const r = room(), a = client(r, 'A', null, { level: 'hard', minutes: 3, slow: 0, fast: false }), b = client(r, 'B', null, { level: 'easy', minutes: 1, slow: 60 });
-  assert.deepEqual(b.last('lobby')!.options, { level: 'hard', minutes: 3, slow: 0, fast: false }); assert.deepEqual([a.last('lobby')!.host, b.last('lobby')!.host, b.last('lobby')!.foe.name], [true, false, 'A']);
+  assert.deepEqual(b.last('lobby')!.options, { level: 'hard', minutes: 3, slow: 0, fast: false, foul: 'low', strict: 'low' }); assert.deepEqual([a.last('lobby')!.host, b.last('lobby')!.host, b.last('lobby')!.foe.name], [true, false, 'A']);
   assert.notDeepEqual(a.last('lobby')!.me.kit, a.last('lobby')!.foe.kit, 'aulassa näkyvät ottelun asut');
-  ok(b); assert.equal(a.last('lobby')!.foe.ok, true); a.send({ t: 'set', options: { minutes: 1, level: 'x', slow: 7 } }); assert.deepEqual(b.last('lobby')!.options, { level: 'hard', minutes: 1, slow: 0, fast: false }); assert.equal(b.last('lobby')!.me.ok, false);
+  ok(b); assert.equal(a.last('lobby')!.foe.ok, true); a.send({ t: 'set', options: { minutes: 1, level: 'x', slow: 7 } }); assert.deepEqual(b.last('lobby')!.options, { level: 'hard', minutes: 1, slow: 0, fast: false, foul: 'low', strict: 'low' }); assert.equal(b.last('lobby')!.me.ok, false);
   ok(a); a.send({ t: 'ok', on: false }); ok(b); assert.equal(r.duel, null); ok(a); const w = r.duel!.world; assert.deepEqual([w.level, w.rules.minutes, a.last('match')!.slow], ['hard', 1, 0]);
   // Ottelun jälkeen uusi ottelu tai aula
   a.send({ t: 'lobby' }); assert.ok(r.duel, 'kesken pelin ei aulaan'); w.over = true; a.send({ t: 'ready' }); go(r, 0.1); assert.equal(b.last('state')!.ready.home, true); b.send({ t: 'lobby' }); assert.equal(r.duel, null); assert.equal(a.last('lobby')!.left, false); assert.equal(a.last('lobby')!.me.ok, false);
   a.send({ t: 'quit' }); assert.deepEqual([b.last('hello')!.team, b.last('lobby')!.host, b.last('lobby')!.left], ['home', true, false]);
-  b.send({ t: 'set', options: { minutes: 2 } }); const c = client(r, 'C'); ok(b, c); assert.deepEqual([r.duel!.sides.home.name, r.duel!.world.rules.minutes], ['B', 2]);
+  b.send({ t: 'set', options: { minutes: 2, foul: 'off', strict: 'high' } }); const c = client(r, 'C'); ok(b, c); assert.deepEqual([r.duel!.sides.home.name, r.duel!.world.rules.minutes, r.duel!.world.rules.foul, r.duel!.world.rules.strict], ['B', 2, 0, 2]);
 });
 
 test('selaimen yhteys: molemmat näkevät itsensä alhaalla, liike on tasaista ja katkoksesta palataan', () => {

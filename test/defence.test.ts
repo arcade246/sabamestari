@@ -46,9 +46,9 @@ test('väsynyt taklaaja onnistuu huonommin ja harhautus suojaa', () => {
 });
 
 test('huti kovassa taklauksessa jättää pois pelistä', () => {
-  const { w, me } = duel(1, 7, 7);
+  const { w, me, foe } = duel(1, 3.8, 0);
   step(w, { ...idle, shoot: true });
-  assert.ok(me.tackle);
+  assert.ok(me.tackle); foe.y = -6; // väistää alta
   run(w, idle, Math.ceil(TACKLE.hard.time / DT) + 2);
   assert.equal(me.tackle, null);
   assert.ok(me.stun > 0.6 || me.down > 0);

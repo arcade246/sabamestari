@@ -40,7 +40,7 @@ test('kaatumistapoja on useita ja osa näkee lintuja', () => {
   for (let s = 1; s <= 1500; s++) {
     const w = createWorld(); newGame(w, true); w.seed = s * 104729; w.draw = null; w.ai = false;
     const [p, o] = [w.players[1], w.players[7]];
-    Object.assign(p, { x: 0, y: 0 }); Object.assign(o, { x: 0.9, y: 0, facing: Math.PI / 2 });
+    Object.assign(p, { x: 0, y: 0 }); Object.assign(o, { x: 0.9, y: 0, facing: Math.PI / 2 }); w.ball.owner = 7;
     startTackle(w, p, 'shoulder');
     for (let k = 0; k < 20; k++) step(w, { x: 0, y: 0, sprint: false });
     for (const q of [p, o]) if (q.down > 0) { n++; ways[q.fell % 3]++; if (q.fell % 5 < 2) birds++; }

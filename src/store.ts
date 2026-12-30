@@ -1,5 +1,6 @@
 // Asetukset, oma joukkue ja kesken olevat turnaukset. Tallentuu vain tähän selaimeen.
 import { cleanKeys, type Keys } from './keys.ts';
+import { cleanPads, type PadSetup } from './pad.ts';
 import type { Level, Rules } from './sim.ts';
 import { cleanSeason, type Kind, type Season } from './season.ts';
 import { cleanRoster, defaultRoster, type Card } from './players.ts';
@@ -20,6 +21,12 @@ export const defaultTimes = () => Object.fromEntries(TIMES.map((t) => [t.id, t.v
 /** Mainokset eivät ole käytössä: valinta näkyy asetuksissa lukittuna. true avaa sen, oletus on silloinkin pois. */
 export const ADS: boolean = false;
 export const rulesFor = (minutes: number, t: Times): Rules => ({ minutes, draw: t.draw, penalty: minutes === 1 ? t.penaltyShort : t.penaltyLong, final: minutes === 1 ? t.finalShort : t.finalLong });
+/** Tuomarin herkkyys erikseen rikkeille ja jäähyille. Kertoimet kertovat, kuinka usein tilanteesta vihelletään. */
+export type Strict = 'off' | 'low' | 'normal' | 'high';
+export const FOULS: { value: Strict; name: string; k: number }[] = [{ value: 'off', name: 'Pois', k: 0 }, { value: 'low', name: 'Vähän', k: 0.5 }, { value: 'normal', name: 'Normaali', k: 1 }, { value: 'high', name: 'Paljon', k: 1.7 }];
+export const PENALTIES: typeof FOULS = [{ value: 'off', name: 'Pois', k: 0 }, { value: 'low', name: 'Vähän', k: 0.5 }, { value: 'normal', name: 'Normaali', k: 1 }, { value: 'high', name: 'Paljon', k: 2 }];
+export const isStrict = (v: unknown): v is Strict => FOULS.some((f) => f.value === v);
+export const calls = (foul: Strict, strict: Strict) => ({ foul: FOULS.find((f) => f.value === foul)!.k, strict: PENALTIES.find((f) => f.value === strict)!.k });
 /** Maalin hidastuksen nopeus prosentteina, 0 = ei hidastusta. */
 export const SLOW = [0, 25, 40, 60];
 
@@ -32,10 +39,12 @@ export const VENUES: { value: Venue; name: string }[] = [{ value: 'any', name: '
 
 export type Store = {
   version: number; // 2 = aloituksen laskurin oletus lyheni 5 sekunnista 2 sekuntiin
-  times: Times; volume: number; muted: boolean; slow: number; fast: boolean; shown: number; keys: Keys;
+  times: Times; volume: number; muted: boolean; slow: number; fast: boolean; shown: number; keys: Keys; pads: Record<string, PadSetup>; // pads = peliohjainten napit ohjaimen tunnisteen mukaan
   floor: number; /* kotihallin lattia */ board: number; ads: boolean; autoLines: boolean; help: boolean; stats: boolean; // stats = pelaajatilastot näkyvät ottelussa
   setup: boolean; // ensimmäisen käynnistyksen joukkuevalinnat on tehty
  
+  foul: Strict; strict: Strict; duoFoul: Strict; duoStrict: Strict; // rikkeiden ja jäähyjen herkkyys, kaksinpelille omat
+  speed: Level; mate: number; // kaksinpeli samalla koneella: pelin nopeus ja toisen pelaajan joukkue (-1 = arvotaan)
   level: Level; minutes: number; practice: boolean; rival: number; venue: Venue; // rival -1 = arvotaan
   name: string; kit: Kit; roster: Card[]; rivals: Card[][]; // oman joukkueen ja vastustajien pelaajakortit
   drill: DrillSetup; // viimeksi valittu harjoitus
@@ -54,9 +63,10 @@ export function cleanStore(v: unknown): Store {
   for (const t of TIMES) times[t.id] = int((s.times as Partial<Times> | undefined)?.[t.id], t.value, t.min, t.max);
   if (s.version !== 2 && times.draw === 5) times.draw = 2;
   return {
-    version: 2, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, keys: cleanKeys(s.keys),
+    version: 2, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, pads: cleanPads(s.pads), keys: cleanKeys(s.keys),
     floor: int(s.floor, 0, 0, 4), board: int(s.board, 0, 0, 3), ads: ADS && s.ads === true, autoLines: s.autoLines !== false, help: s.help === true, stats: s.stats !== false,
     setup: typeof s.setup === 'boolean' ? s.setup : owned(s),
+    foul: isStrict(s.foul) ? s.foul : 'normal', strict: isStrict(s.strict) ? s.strict : 'normal', duoFoul: isStrict(s.duoFoul) ? s.duoFoul : 'low', duoStrict: isStrict(s.duoStrict) ? s.duoStrict : 'low', speed: SPEED_IDS.includes(s.speed!) ? s.speed! : 'normal', mate: int(s.mate, -1, -1, 14),
     level: LEVEL_IDS.includes(s.level!) ? s.level! : 'normal', minutes: int(s.minutes, 2, 1, 3), practice: s.practice === true, rival: int(s.rival, -1, -1, 14), venue: VENUES.some((v) => v.value === s.venue) ? s.venue! : 'any',
     name: cleanName(s.name), kit: cleanKit(s.kit ?? HOME_KIT),
     roster: cleanRoster(s.roster, -1), rivals: RIVALS.map((_, i) => cleanRoster(Array.isArray(s.rivals) ? s.rivals[i] : null, i)),

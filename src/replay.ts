@@ -6,7 +6,7 @@ import { DT, type Player, type World } from './sim.ts';
 export type Scene = { w: World; walkers: Walker[]; offsets: { x: number; y: number }[] };
 export const REPLAY = { before: 2.4, after: 0.45, wait: 2.2, guard: 0.3 }; // s ennen ja jälkeen maalin, juhlinta ennen hidastusta, vahinkopainallusten suoja
 
-const copy = (p: Player): Player => ({ ...p, charge: p.charge && { ...p.charge }, swing: p.swing && { ...p.swing }, deke: p.deke && { ...p.deke },
+const copy = (p: Player): Player => ({ ...p, charge: p.charge && { ...p.charge }, swing: p.swing && { ...p.swing }, deke: p.deke && { ...p.deke }, hook: p.hook && { ...p.hook },
   tackle: p.tackle && { ...p.tackle }, block: p.block && { ...p.block }, save: p.save && { ...p.save } });
 const mid = (a: number, b: number, t: number) => (Math.abs(a - b) > 1.5 ? b : a + (b - a) * t);
 

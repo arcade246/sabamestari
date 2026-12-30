@@ -2,7 +2,7 @@
 import { DT, LEVELS, defaultRules, type Input, type Level, type Team, type World } from './sim.ts';
 import { createDuel, doneWatching, leaveDuel, pauseDuel, readyDuel, resumeDuel, returnDuel, running, stepDuel, turned, type Duel } from './duel.ts';
 import { cleanRoster, type Card } from './players.ts';
-import { SPEED_IDS, SLOW } from './store.ts';
+import { SPEED_IDS, SLOW, calls, isStrict, type Strict } from './store.ts';
 import { FLOORS } from './config.ts';
 import { awayKit, cleanKit, type Kit } from './teams.ts';
 
@@ -11,7 +11,7 @@ export type Link = { send: (text: string) => void; backlog: () => number; close:
 export type ClientMsg = { t: 'join'; token: string | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; options: Options } | { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'lobby' } | { t: 'in'; i: Input } | { t: 'lines'; on: boolean }
   | { t: 'pause' } | { t: 'resume' } | { t: 'ready' } | { t: 'watched'; skip: boolean } | { t: 'quit' };
 /** Ottelun luojan valinnat. level muuttaa vain nopeutta, slow = maalin hidastus prosentteina (0 = pois), fast = nopeat vedot. */
-export type Options = { level: Level; minutes: number; slow: number; fast: boolean };
+export type Options = { level: Level; minutes: number; slow: number; fast: boolean; foul: Strict; strict: Strict };
 type Person = { name: string; kit: Kit; ok: boolean };
 /** Aula yhden pelaajan silmin. host = saa muuttaa asetuksia, left = toinen juuri lopetti ottelun. */
 export type Lobby = { host: boolean; me: Person; foe: Person | null; options: Options; urls: string[]; left: boolean };
@@ -42,7 +42,7 @@ export const pack = (v: unknown) => JSON.stringify(v, (k, x) => (HIDDEN.has(k) |
 /** Vain sallitut arvot, muuten entinen. */
 export function cleanOptions(v: unknown, or: Options): Options {
   const o = (typeof v === 'object' && v ? v : {}) as Partial<Options>;
-  return { level: SPEED_IDS.includes(o.level!) ? o.level! : or.level, minutes: [1, 2, 3].includes(o.minutes!) ? o.minutes! : or.minutes, slow: SLOW.includes(o.slow!) ? o.slow! : or.slow, fast: typeof o.fast === 'boolean' ? o.fast : or.fast };
+  return { level: SPEED_IDS.includes(o.level!) ? o.level! : or.level, minutes: [1, 2, 3].includes(o.minutes!) ? o.minutes! : or.minutes, slow: SLOW.includes(o.slow!) ? o.slow! : or.slow, fast: typeof o.fast === 'boolean' ? o.fast : or.fast, foul: isStrict(o.foul) ? o.foul : or.foul, strict: isStrict(o.strict) ? o.strict : or.strict };
 }
 
 /** Koti on aina ottelun luoja: huoneeseen ensin tullut tai sinne yksin jäänyt. */
@@ -50,7 +50,7 @@ export class Room {
   private seats: Record<Team, Seat | null> = { home: null, away: null };
   duel: Duel | null = null;
   private acc = 0; private quiet = 0; private dirty = false;
-  private options: Options = { level: 'normal', minutes: 2, slow: 40, fast: true };
+  private options: Options = { level: 'normal', minutes: 2, slow: 40, fast: true, foul: 'low', strict: 'low' };
   private urls: string[];
   private newToken: () => string;
   /** urls = osoitteet, joista toinen kone pääsee mukaan. */
@@ -115,7 +115,7 @@ export class Room {
   }
   private start() {
     const side = (t: Team) => { const s = this.seats[t]!; s.queue = []; s.last = IDLE; s.ok = false; return { name: s.name, kit: s.kit, numbers: s.cards.map((c) => c.number), autoLines: s.autoLines }; };
-    this.duel = createDuel(side('home'), side('away'), { level: this.options.level, rules: defaultRules(this.options.minutes), slow: this.options.slow, fast: this.options.fast });
+    this.duel = createDuel(side('home'), side('away'), { level: this.options.level, rules: { ...defaultRules(this.options.minutes), ...calls(this.options.foul, this.options.strict) }, slow: this.options.slow, fast: this.options.fast });
     this.acc = 0; this.announce(); this.dirty = true;
   }
   /** Joukkueiden tiedot ottelun alussa ja palaavalle pelaajalle. */

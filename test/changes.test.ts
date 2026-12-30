@@ -17,7 +17,7 @@ function own(owner: number | null, y: number, energy: number[], auto = true) {
 }
 
 test('hyökkäysalueella vaihtuu yksi puolustaja, väsyneempi ensin, ja toinenkin jos pallo pysyy omilla', () => {
-  const w = own(1, -8, [0.3, 0.3, 0.3, 0.5, 0.4]), was = line(w).map((p) => p.number);
+  const w = own(1, -8, [0.6, 0.6, 0.6, 0.5, 0.4]), was = line(w).map((p) => p.number);
   step(w, idle); assert.deepEqual(going(w), [4]);
   let second = false;
   for (let k = 0; k < 900 && line(w)[3].number === was[3]; k++) {
@@ -36,7 +36,7 @@ test('toinen puolustaja ei lähde, jos vastustaja sai pallon', () => {
   assert.equal(w.pair.home, false); assert.deepEqual(going(w), []);
 });
 test('hyökkääjä kerrallaan puolustajan pallolla, kaikki kolme vain oman maalin takana', () => {
-  const tired = [0.4, 0.2, 0.5, 0.9, 0.9];
+  const tired = [0.4, 0.35, 0.5, 0.9, 0.9];
   let w = own(3, 8, tired); step(w, idle); assert.deepEqual(going(w), [1]);
   w = own(3, GOAL_LINE + 1.8, tired); step(w, idle); assert.deepEqual(going(w), [0, 1, 2]);
   w = own(1, 8, tired); step(w, idle); assert.deepEqual(going(w), []); // hyökkääjän pallo omalla puoliskolla
@@ -46,7 +46,7 @@ test('hyökkääjä kerrallaan puolustajan pallolla, kaikki kolme vain oman maal
 });
 test('vapaalyönnissä vaihtuu koko kentällinen, sisäänlyönnissä ei', () => {
   for (const kind of ['free', 'hitin'] as const) {
-    const w = own(null, 0, [0.3, 0.3, 0.3, 0.3, 0.3]);
+    const w = own(null, 0, [0.35, 0.35, 0.35, 0.35, 0.35]);
     startRestart(w, 'home', 9, -4, null, kind); step(w, idle);
     assert.equal(going(w).length, kind === 'free' ? 5 : 1, kind);
   }
@@ -76,7 +76,11 @@ test('kenttäpelaajat vaihtuvat omalla pelipaikallaan, loukkaantuneen paikalla k
       }
       w.players.forEach((p, i) => {
         assert.equal(new Set(w.players.filter((q) => q.team === p.team).map((q) => q.number)).size, 6);
-        if (misfit(p) > 0) { odd++; assert.ok(anyHurt); assert.notEqual(ROLES[p.place], p.role); }
+        if (misfit(p) > 0) { odd++;
+          // Muun pelipaikan pelaaja tulee vain, jos oma on loukkaantunut, uupunut tai jo kentällä muualla
+          const mate = w.bench[p.team].find((q) => q.place === i % 6);
+          if (p.number !== was[i] && !anyHurt) assert.ok(!mate || mate.energy < 0.31 + 0.35, `${mate?.energy}`);
+          assert.notEqual(ROLES[p.place], p.role); }
         if (p.number !== was[i]) swaps++;
         if (p.role !== 'G' && !p.out) { low += p.energy < 0.2 ? 1 : 0; n++; }
       });
@@ -85,7 +89,7 @@ test('kenttäpelaajat vaihtuvat omalla pelipaikallaan, loukkaantuneen paikalla k
     assert.ok(w.over);
   }
   console.log('vaihdot', JSON.stringify({ perMatch: swaps / 4, tired: +(low / n).toFixed(3), oddShare: +(odd / n).toFixed(3), most }));
-  assert.ok(odd > 0);
+  assert.ok(odd > 0 && odd / n < 0.2);
 });
 test('väärällä pelipaikalla laukaukset ovat huonompia', () => {
   const rate = (place: number) => {

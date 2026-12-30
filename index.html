@@ -22,8 +22,9 @@
   #more{justify-self:end;width:26px;height:26px;padding:0;font-size:18px;line-height:1}#more[aria-expanded=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
   .score i{width:11px;height:34px;background:var(--home);outline:2px solid #8a94b8}.score i:last-child{background:var(--away)}
   #call{position:fixed;inset:18% 0 auto;text-align:center;font:700 clamp(28px,7vw,72px)/1 "Courier New",monospace;color:#fff;text-shadow:3px 3px 0 #14172b,-2px -2px 0 #14172b,3px -2px 0 #14172b,-2px 3px 0 #14172b;pointer-events:none}
-  #call.goal,#call.now{color:#ffe14a}#call.save,#call.post,#call.lost,#call.steal,#call.bump,#call.block,#call.cut,#call.tackle,#call.out,#call.late,#call.nogoal,#call.hint,#call.draw,#call.early,#call.through,#call.foul,#call.penalty,#call.injury{font-size:clamp(18px,3.4vw,36px)}
+  #call.goal,#call.now{color:#ffe14a}#call.save,#call.post,#call.lost,#call.steal,#call.bump,#call.block,#call.cut,#call.tackle,#call.out,#call.late,#call.nogoal,#call.hint,#call.draw,#call.early,#call.through,#call.foul,#call.penalty,#call.mouth,#call.argue,#call.calm,#call.injury{font-size:clamp(18px,3.4vw,36px)}
   .energy{position:fixed;right:env(safe-area-inset-right,0);bottom:0;margin:6px;padding:6px 8px;font:700 12px/1.3 "Courier New",monospace;color:#fff;background:#14172bdd;pointer-events:none}
+  #foes{right:auto;left:env(safe-area-inset-left,0)}.two .energy{border-top:4px solid #ffe14a}.two #foes{border-color:#5fe3ff}#foes .cols .me{border-color:#5fe3ff}
   .cols{display:flex;gap:12px;margin-top:4px}.cols span{color:#aeb6d8}
   .cols div div div{display:flex;align-items:center;gap:5px;padding:1px 3px;border-left:3px solid transparent}
   .cols b{width:2ch;text-align:right}.cols i{width:56px;height:7px;background:#2b3358}.cols u{display:block;height:100%}
@@ -50,6 +51,7 @@
   .panel.pause h1{font-size:clamp(24px,6vw,34px)}.panel .mid{text-align:center;color:#fff}.pause .go{background:#2c8a57;border-color:#6fe06a}.pause .go:hover{background:#38a96b}
   .step{align-items:center}.step output{min-width:56px;text-align:center}.panel .step button{min-width:38px}.panel [aria-disabled=true],.panel button:disabled{opacity:.4}.panel button:disabled{cursor:default}
   .binds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:6px}.binds button{display:flex;justify-content:space-between;gap:10px;align-items:center;text-align:left}.binds b{color:#ffe14a;white-space:nowrap}.panel .binds .wait{border-color:#ffe14a;background:#4a4420}
+  .panel .binds .lit{background:#2c8a57;border-color:#6fe06a}.asking{display:grid;gap:8px;padding:12px;background:#232a4a;border:2px solid #ffe14a}.asking b{font-size:18px;color:#ffe14a}
   .keys{font-size:12px;color:#c3cae6}
   .menu .bar,.menu .top,.menu #call,.menu .help,.menu .energy{display:none}
   #menu{position:fixed;inset:0;overflow:auto;display:grid;padding:16px;background:#14172b8c;color:#fff;font:700 14px/1.35 "Courier New",monospace}
@@ -59,8 +61,10 @@
   .panel h1{margin:0;text-align:center;font-size:clamp(30px,8vw,44px);line-height:1;color:#ffe14a;text-shadow:3px 3px 0 #d82f38}
   .panel h2{margin:0;font-size:22px;line-height:1.1;color:#ffe14a}.panel p{margin:0;color:#c3cae6}.panel .warn{color:#ff9d8c}
   .panel button,.panel select,.panel input[type=text]{font:inherit;color:#fff;background:#232a4a;border:2px solid #5a648a;padding:7px 10px;min-height:34px;box-sizing:border-box}
-  .panel button:hover{background:#364075}.panel [aria-pressed=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
-  .panel :focus-visible{outline:3px solid #fff;outline-offset:2px}
+  .panel button:not([aria-pressed=true]):hover{background:#364075}.panel [aria-pressed=true]{background:#ffe14a;color:#14172b;border-color:#ffe14a}
+  .panel :focus-visible,.padded .panel :focus,.padded #result button:focus{outline:3px solid #fff;outline-offset:2px}.padded .panel button:focus,.padded #result button:focus{box-shadow:0 0 0 7px #d82f38}
+  .tabs{display:flex;flex-wrap:wrap;gap:0 4px;border-bottom:3px solid #5a648a}.panel .tabs button{border-bottom:0;padding:9px 14px}.panel .tabs [aria-pressed=true]{background:#5a648a;color:#fff;border-color:#5a648a}
+  .players{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:8px}.player{display:grid;gap:7px;align-content:start;padding:10px;background:#1d2340;border:2px solid #5a648a;border-left:8px solid #ffe14a}.player.away{border-left-color:#5fe3ff}.player b{font-size:15px;overflow-wrap:anywhere}.player small{font-size:12px;color:#c3cae6}.panel .player .lit{outline:4px solid #6fe06a;outline-offset:1px}
   .list{display:grid;gap:8px}.list .big{padding:12px;font-size:17px}
   .row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;align-items:center}.opts{display:flex;flex-wrap:wrap;gap:6px}
   .panel select,.panel input[type=text]{width:100%;max-width:340px;user-select:text;-webkit-user-select:text}
@@ -104,6 +108,7 @@
 <div id="call" role="status"></div>
 <div class="help"></div>
 <div class="energy"><div class="cols"><div><span>Kentällä</span><div id="line"></div></div><div><span>Penkillä</span><div id="bench"></div></div></div></div>
+<div class="energy" id="foes" hidden><div class="cols"><div><span>Kentällä</span><div id="line2"></div></div><div><span>Penkillä</span><div id="bench2"></div></div></div></div>
 <div id="after" hidden><small></small><b></b><span></span><em></em></div>
 <div id="dim" hidden></div>
 <div id="replay" hidden><canvas></canvas><b>R</b><span>Ohita millä tahansa näppäimellä</span></div>

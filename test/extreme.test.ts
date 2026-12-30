@@ -8,7 +8,7 @@ import { cleanSeason, createSeason } from '../src/season.ts';
 
 const idle: Input = { x: 0, y: 0, sprint: false };
 
-test('spurtti väsyttää: helpolla ennallaan, normaalilla ja vaikealla hieman enemmän, äärimmäisellä eniten', () => {
+test('spurtti väsyttää: helpolla ei lainkaan, normaalilla puolet vaikeasta tai vähemmän, äärimmäisellä eniten', () => {
   const lost = (level: Level) => {
     const w = createWorld(); w.draw = null; w.level = level; w.autoLines = false; w.players.forEach((p) => { p.ai.think = 99; });
     const me = w.players[1]; Object.assign(me, { x: 0, y: 12 }); w.controlled = 1; Object.assign(w.ball, { x: 8, y: 14, owner: null });
@@ -16,8 +16,9 @@ test('spurtti väsyttää: helpolla ennallaan, normaalilla ja vaikealla hieman e
     return 1 - me.energy;
   };
   const r = Object.fromEntries((Object.keys(LEVELS) as Level[]).map((l) => [l, lost(l)])); console.log('sekunnin spurtti', r);
-  // Suhteessa helppoon: tason energiakerroin × spurttikerroin
-  for (const [l, v] of [['normal', 1.25 * 0.8], ['hard', 1.25], ['extreme', 1.5 * 1.15]] as const) assert.ok(Math.abs(r[l] / r.easy - v / 0.65) < 0.08, `${l} ${r[l] / r.easy}`);
+  assert.equal(r.easy, 0);
+  // Suhteessa vaikeaan: tason energiakerroin × spurttikerroin
+  for (const [l, v] of [['normal', 0.5], ['extreme', 1.5 * 1.15]] as const) assert.ok(Math.abs(r[l] / r.hard - v / 1.25) < 0.05, `${l} ${r[l] / r.hard}`);
 });
 
 /** Pallollinen kotipelaaja seisoo keskellä: montako vastustajaa tulee iholle kahdessa sekunnissa. */
