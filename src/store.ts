@@ -8,6 +8,7 @@ import { FOE_STARS, cleanSeason, formatOf, whistleOf, type Kind, type Season } f
 import { redraw, cleanRoster, cleanSubs, defaultRoster, type Card } from './players.ts';
 import { SHOWN } from './view.ts';
 import { cleanDrill, type DrillSetup } from './drill.ts';
+import { cleanMix, type Mix } from './clips.ts';
 import { HOME_KIT, RIVALS, cleanKit, type Kit } from './teams.ts';
 
 /** Säädettävät ajat (s). Lyhyt = 1 minuutin erä, pitkä = 2 ja 3 minuutin erät. */
@@ -56,7 +57,7 @@ export function setSingleLevel(s: Single, level: Level) { if (level === 'hard' &
 export type Mode = Kind | 'career';
 export type Store = {
   version: number; // 6 = oman joukkueen tähdet arvotaan uudelleen: kaksi neljän tähden pelaajaa, 2,5-3,5 tähden pelaajia ja kahden tähden varapelaajat, 2 = aloituksen laskurin oletus lyheni 5 sekunnista 2 sekuntiin, 3 = rikkeiden ja jäähyjen oletus laski Normaalista Vähään
-  times: Times; volume: number; muted: boolean; slow: number; fast: boolean; shown: number; keys: Keys; pads: Record<string, PadSetup>; // pads = peliohjainten napit ohjaimen tunnisteen mukaan
+  times: Times; volume: number; muted: boolean; mix: Mix; slow: number; fast: boolean; shown: number; keys: Keys; pads: Record<string, PadSetup>; // pads = peliohjainten napit ohjaimen tunnisteen mukaan
   floor: number; /* kotihallin lattia */ board: number; ads: boolean; autoLines: boolean; help: boolean; stats: boolean; // stats = pelaajatilastot näkyvät ottelussa
   setup: boolean; // ensimmäisen käynnistyksen joukkuevalinnat on tehty
  
@@ -104,7 +105,7 @@ export function cleanStore(v: unknown, star?: number): Store {
     return q;
   };
   return {
-    version: 6, single, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, pads: cleanPads(s.pads), keys: cleanKeys(s.keys),
+    version: 6, single, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, mix: cleanMix(s.mix), slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, pads: cleanPads(s.pads), keys: cleanKeys(s.keys),
     floor: int(s.floor, 0, 0, 4), board: int(s.board, 0, 0, 3), ads: ADS && s.ads === true, autoLines: s.autoLines !== false, help: s.help === true, stats: s.stats !== false,
     setup: typeof s.setup === 'boolean' ? s.setup : owned(s),
     foul: strict(s.foul), strict: strict(s.strict), duoFoul: isStrict(s.duoFoul) ? s.duoFoul : 'low', duoStrict: isStrict(s.duoStrict) ? s.duoStrict : 'low', duoExtra: s.duoExtra !== false, tactic: cleanTactic(s.tactic, { on: old.tactics, plan: old.plan }), mateTactic: cleanTactic(s.mateTactic, { on: old.duoTactics, plan: old.matePlan }), speed: SPEED_IDS.includes(s.speed!) ? s.speed! : 'normal', mate: int(s.mate, -1, -1, RIVALS.length - 1),

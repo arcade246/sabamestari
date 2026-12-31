@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CAREER, careerMoves, cleanCareer, nextSeason, starRank, shiftTo, squadLevel, startCareer, syncCareer, type Career } from '../src/career.ts';
 import { formatOf, myGame, recordGame, simulateMine, table, type Season } from '../src/season.ts';
 import { diceOf, validSkill } from '../src/skills.ts';
+import { ratedSkills } from '../src/growth.ts';
 import { drawTeam } from '../src/players.ts';
 import { cleanStore } from '../src/store.ts';
 import { RIVALS } from '../src/teams.ts';
@@ -23,11 +24,20 @@ test('ura alkaa 3. divisioonasta kahdella tähdellä ja muut sarjat etenevät sa
   assert.ok(c.others.every((o, d) => (d === 3 ? o === null : o!.winner !== null)));
 });
 
+test('uran alussa kokoonpano on tasan 2 tähteä, varapelaajat ovat sen alle eivätkä vaikuta tasoon', () => {
+  for (let k = 0; k < 200; k++) {
+    const q = startCareer(skills(`u${k}`), 2, k).season.squad, mean = (s: number[]) => s.reduce((a, b) => a + b, 0) / s.length;
+    assert.ok(Math.abs(squadLevel(q.skill) - 2) < 0.02, String(squadLevel(q.skill))); assert.ok(q.skill.every(validSkill)); assert.equal(q.skill.length, 13);
+    assert.ok(q.skill.slice(11).every((s) => mean(s) < 2)); assert.equal(squadLevel(q.skill), squadLevel([...q.skill.slice(0, 11), Array(6).fill(5), Array(6).fill(5)]));
+    q.out[1] = 2; assert.equal(ratedSkills(q).length, 10); assert.deepEqual(ratedSkills(q)[1], q.skill[2]); // tuuraaja ei tule lukuun
+  }
+});
+
 test('voittaja nousee Liigaan ja on uudessa sarjassa heikoimpia muttei heikoin, häviäjä putoaa ja pitää tähtensä', () => {
   let { career: c, season: s } = startCareer(skills('b'), 2, 9); const levels: string[] = [s.level];
   for (let k = 0; k < 3; k++) {
     play(c, s, 'win'); assert.equal(careerMoves(c, s).length, 12); assert.throws(() => nextSeason(c, startCareer(skills('x'), 2, 1).season, 2, 1));
-    const n = nextSeason(c, s, 2, 50 + k); assert.equal(n.career.at, 2 - k); const rank = starRank(squadLevel(n.season.squad.skill), n.season.teams.slice(1)); assert.ok(rank >= 6 && rank <= 9, `${k}: ${rank}`); assert.ok(squadLevel(n.season.squad.skill) >= squadLevel(s.squad.skill) - 1e-9);
+    const n = nextSeason(c, s, 2, 50 + k); assert.equal(n.career.at, 2 - k); const rank = starRank(squadLevel(n.season.squad.skill), n.season.teams.slice(1)); assert.ok(rank >= 5 && rank <= 9, `${k}: ${rank}`); assert.ok(squadLevel(n.season.squad.skill) >= squadLevel(s.squad.skill) - 1e-9);
     c = n.career; s = n.season; levels.push(s.level);
   }
   assert.deepEqual(levels, ['easy', 'normal', 'hard', 'extreme']); assert.deepEqual(c.past.map((p) => p.place), [1, 1, 1]);

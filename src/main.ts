@@ -43,7 +43,7 @@ const $ = <T extends HTMLElement>(q: string) => document.querySelector<T>(q)!;
 const store = loadStore(OWN_STAR);
 const sound = new Sound(), ears = new Ears();
 /** Äänet kuuluvat vain omassa pelissä, eivät valikon taustaottelussa. */
-const hear = () => { if (launch) for (const c of ears.hear(world)) sound.play(local && c.id === 'groan' ? { ...c, id: 'roar' } : c); }; // samalla koneella kumpikin maali on jonkun oma
+const hear = () => { if (launch) for (const c of ears.hear(world)) sound.play(local && c.id === 'groan' ? { ...c, id: 'cheer' } : c); }; // samalla koneella kumpikin maali on jonkun oma
 const goals = { far: buildGoal(true), near: buildGoal(false) };
 let shown = store.shown; // näkymä on mitoitettu tälle valinnalle
 let arena: Arena, lineColor = '#fff', arenaKey = '';
@@ -67,7 +67,7 @@ function applySettings() {
     arena = buildArena(floor.color, board.color, store.ads, bench.flip);
   }
   if (net) net.send({ t: 'lines', on: store.autoLines }); else { world.autoLines = store.autoLines; if (world.guest) world.guest.autoLines = store.autoLines; if (launch) Object.assign(world.rules, refereeing()); world.shotSpeed = store.fast ? QUICK.speed : 1; }
-  sound.set(store.muted ? 0 : store.volume / 100); showMute();
+  sound.set(store.muted ? 0 : store.volume / 100, store.mix); showMute();
   if (shown !== store.shown) { shown = store.shown; resize(); }
   $('.help').hidden = !store.help || local !== null;
   $('.help').replaceChildren(...helpLines(store.keys).map((t) => Object.assign(document.createElement('div'), { textContent: t })));
@@ -309,7 +309,7 @@ function netState(w: World, s: Status) {
 }
 /** Taukovalikon Jatka-nappi: palvelin päättää, milloin peli jatkuu. */
 const netResume = () => net!.send({ t: netMenu === 'pause' ? 'resume' : 'ready' });
-const menu = createMenu({ store, save: () => saveStore(store), apply: applySettings, play, resume, shownNow: () => shownNow(vh), pad: () => padRaw, pads: () => padList, online: () => net !== null, duo: () => local !== null, single: () => launch?.kind === 'single', season: nowSeason,
+const menu = createMenu({ hearGroup: (g) => sound.preview(g), store, save: () => saveStore(store), apply: applySettings, play, resume, shownNow: () => shownNow(vh), pad: () => padRaw, pads: () => padList, online: () => net !== null, duo: () => local !== null, single: () => launch?.kind === 'single', season: nowSeason,
   lan: LAN && HOME_NET, quit: () => showMenu(drill ? 'drill' : seasonKind()), lobbySend: (m) => net?.send(m) });
 
 // ---------- Näppäimistö ----------
@@ -1144,8 +1144,8 @@ function tick(now: number) {
     pipCam.x += (b.x * PX - pipCam.x) * k; pipCam.y += (b.y * PY - 8 - pipCam.y) * k;
   }
   if (!portrait && !leaving && ceremony.update(passed)) openResult();
-  if (ceremony.stage === 'best' && stageWas === 'shake') sound.play({ id: 'roar', vol: 0.8, x: 0 });
-  if (ceremony.lifting !== liftWas) { liftWas = ceremony.lifting; if (liftWas >= 0 && ceremony.stage === 'trophy') { sound.play({ id: liftWas ? 'roar' : 'fanfare', vol: 0.9, x: 0 }); if (!liftWas) sound.play({ id: 'roar', vol: 1, x: 0 }); } }
+  if (ceremony.stage === 'best' && stageWas === 'shake') sound.play({ id: 'clap', vol: 1, x: 0 });
+  if (ceremony.lifting !== liftWas) { liftWas = ceremony.lifting; if (liftWas >= 0 && ceremony.stage === 'trophy') { sound.play({ id: 'cheer', vol: liftWas ? 0.8 : 1, x: 0 }); if (!liftWas) { sound.play({ id: 'horn', vol: 0.9, x: 0, wait: 0.2 }); sound.play({ id: 'chant', vol: 1, x: 0, wait: 6 }); } } }
   stageWas = ceremony.stage;
   janitor.update(passed, resting(), { top: (camY - vh / 2) / PY, bottom: (camY + vh / 2) / PY, side: bench.flip ? -1 : 1 }, [...world.players.filter((p) => !p.out), world.ref, world.ball]);
   const mop = Math.sign(Math.sin(janitor.man?.stride ?? 0));
@@ -1162,7 +1162,7 @@ const muteButton = $('#mute');
 muteButton.addEventListener('pointerdown', (e) => e.preventDefault());
 muteButton.onclick = () => { store.muted = !store.muted; saveStore(store); applySettings(); menu.refresh(); muteButton.blur(); };
 for (const type of ['pointerdown', 'keydown', 'click']) addEventListener(type, () => sound.wake(), true);
-addEventListener('click', (e) => { if ((e.target as Element | null)?.closest?.('button')) sound.play({ id: 'click', vol: 1, x: 0 }); });
+addEventListener('click', (e) => { if ((e.target as Element | null)?.closest?.('button:not(.try)')) sound.play({ id: 'click', vol: 1, x: 0 }); });
 document.addEventListener('visibilitychange', () => (document.hidden ? sound.sleep() : sound.wake()));
 const canFull = document.fullscreenEnabled === true;
 async function setFull(on: boolean) {

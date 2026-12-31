@@ -16,13 +16,14 @@ export const CAREER = { start: 2, above: 0.05, first: 3, levels: ['extreme', 'ha
 export const freshFoes = (c: Career | null) => c?.at === CAREER.first;
 const LINEUP = 11, KEEPER = 5;
 const formatFor = (division: number) => FORMATS.find((f) => f.division === division)!;
+/** Joukkueen taso on kokoonpanon keskiarvo: varapelaajat eivät ole siinä mukana. */
 export const squadLevel = (skills: number[][]) => teamLevel(skills.slice(0, LINEUP));
 
-/** Siirrä koko joukkueen tasoa tasaisesti, kunnes kokoonpanon keskiarvo on target. Jokainen pelaaja muuttuu yhtä paljon ja vahvuudet säilyvät. */
-export function shiftTo(skills: number[][], target: number): number[][] {
+/** Siirrä koko joukkueen tasoa tasaisesti, kunnes kokoonpanon keskiarvo on target. Jokainen pelaaja muuttuu yhtä paljon ja vahvuudet säilyvät. exact = pysähdy heti kohdalle, vaikka viimeinen kierros jäisi kesken. */
+export function shiftTo(skills: number[][], target: number, exact = false): number[][] {
   const out = skills.map((s) => [...s]), up = squadLevel(out) < target, done = () => (up ? squadLevel(out) >= target - 1e-9 : squadLevel(out) <= target + 1e-9);
   for (let turn = 0; turn < 200 && !done(); turn++) out.forEach((s, i) => {
-    if (i === KEEPER && turn % 2) return; // maalivahdilla on puolet vähemmän taitoja
+    if ((i === KEEPER && turn % 2) || (exact && done())) return; // maalivahdilla on puolet vähemmän taitoja
     for (let k = 0; k < s.length; k++) { // seuraava taito, joka vielä mahtuu asteikolle
       const j = (turn + i + k) % s.length;
       if (up ? s[j] < 5 : s[j] > 1) { s[j] += up ? 0.5 : -0.5; return; }
@@ -37,9 +38,9 @@ function open(at: number, clubs: number[][], minutes: number, seed: number, squa
   const season = make(at, [-1, ...clubs[at]]); season.squad = squad;
   return { season, others: clubs.map((ids, d) => (d === at ? null : make(d, ids))) };
 }
-/** skills = joukkueen perustaso: ura alkaa samoilla pelaajilla, mutta 2 tähden tasolta. */
+/** skills = joukkueen perustaso: ura alkaa samoilla pelaajilla, mutta kokoonpanon keskiarvo on 2 tähteä. Varapelaajat laskevat saman verran, joten he jäävät sen alle. */
 export function startCareer(skills: number[][], minutes: number, seed: number): { career: Career; season: Season } {
-  const clubs = DIVISIONS.map((_, d) => clubsIn(d)), { season, others } = open(CAREER.first, clubs, minutes, seed, newSquad(shiftTo(skills, CAREER.start)));
+  const clubs = DIVISIONS.map((_, d) => clubsIn(d)), { season, others } = open(CAREER.first, clubs, minutes, seed, newSquad(shiftTo(skills, CAREER.start, true)));
   return { career: { at: CAREER.first, clubs, others, past: [] }, season };
 }
 /** Muut sarjat pelaavat yhtä pitkälle kuin oma. */
@@ -79,7 +80,7 @@ export function nextSeason(c: Career, own: Season, minutes: number, seed: number
 export function cleanCareer(v: unknown, saved: unknown, skills: number[][]): { career: Career; season: Season } | null {
   const c = v as Career;
   try {
-    const season = cleanSeason(saved, shiftTo(skills, CAREER.start)), ids = (a: number[]) => [...a].sort((p, q) => p - q).join();
+    const season = cleanSeason(saved, shiftTo(skills, CAREER.start, true)), ids = (a: number[]) => [...a].sort((p, q) => p - q).join();
     if (!c || !season || !DIVISIONS[c.at] || season.format !== formatFor(c.at).id || c.clubs.length !== DIVISIONS.length || c.others.length !== DIVISIONS.length) return null;
     if (ids(c.clubs.flat()) !== RIVALS.map((_, i) => i).join() || !c.clubs.every((a, d) => a.length === (d === c.at ? 9 : 10)) || ids(season.teams.slice(1)) !== ids(c.clubs[c.at])) return null;
     for (const [d, o] of c.others.entries()) {

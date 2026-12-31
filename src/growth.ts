@@ -42,6 +42,8 @@ export function heal(q: Squad, field: number[], hurt: number[], random: () => nu
 export const matchSkills = (q: Squad): number[][] => q.skill.map((s, i) => s.map((v) => clamp(v + q.form[i] - (q.weak[i] ? INJURIES.weaker : 0), 1, 5)));
 /** Taidot paikoittain: loukkaantuneen tilalla on varapelaaja. */
 export const fieldSkills = (q: Squad): number[][] => { const all = matchSkills(q); return fielded(q).map((i) => all[i]); };
+/** Kokoonpanon taidot joukkueen tähtiä varten: loukkaantuneet ja heidän tilallaan pelaavat varapelaajat jäävät pois. */
+export const ratedSkills = (q: Squad): number[][] => matchSkills(q).filter((_, i) => i < LINEUP && !q.out[i]);
 export function swapSquad(q: Squad, a: number, b: number) {
   for (const list of [q.skill, q.step, q.form, q.start, q.out, q.weak] as unknown[][]) [list[a], list[b]] = [list[b], list[a]];
   for (const c of q.changes) c.slot = c.slot === a ? b : c.slot === b ? a : c.slot;

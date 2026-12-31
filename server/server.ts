@@ -10,7 +10,7 @@ import { Room, type Link } from '../src/room.ts';
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
 const PORT = Number(option('portti') ?? 5200), HOST = option('osoite') ?? '0.0.0.0', DEV = 5199;
 const DIST = fileURLToPath(new URL('../dist', import.meta.url));
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.ogg': 'audio/ogg' };
 
 /** Vain oma kone ja lähiverkko. */
 const local = (address = '') => /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address.replace(/^::ffff:/, '')) || /^(::1$|f[cd]|fe[89ab])/i.test(address);
