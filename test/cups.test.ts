@@ -18,18 +18,18 @@ test('vastustajien tähtitaso: joukkueet ovat valitun tason lähellä ja arpa va
 });
 
 test('monta turnausta: valinta, poisto ja tallennus', () => {
-  const st = cleanStore({}), [a, b, c] = [1, 2, 3].map((n) => createCup('pikacup', 'normal', 2, n, skills, 0)); for (const s of [a, b, c]) pickCup(st, s);
+  const st = cleanStore({}), [a, b, c] = [1, 2, 3].map((n) => createCup('pikacup', 'normal', 2, n, skills, 0)); for (const s of [a, b, c]) { s.calls = { foul: 'low', strict: 'low' }; pickCup(st, s); }
   assert.equal(st.seasons.cup, c); assert.equal(allCups(st).length, 3); pickCup(st, a); assert.equal(st.seasons.cup, a); assert.equal(allCups(st).length, 3);
   const back = cleanStore(JSON.parse(JSON.stringify(st))); assert.deepEqual(back.cups, st.cups); assert.deepEqual(back.seasons.cup, a);
   dropCup(st, b); assert.deepEqual(allCups(st), [a, c]); dropCup(st, a); assert.equal(st.seasons.cup, c); dropCup(st, c); assert.equal(st.seasons.cup, null); assert.deepEqual(st.cups, []);
   assert.equal(cleanStore({ cups: [5, null, { format: 'x' }] }).cups.length, 0); assert.equal(cleanStore(JSON.parse(JSON.stringify({ cups: Array(20).fill(a) }))).cups.length, CUPS - 1);
 });
 
-test('vanhan tallennuksen neljän tähden joukkue siirtyy kerran kolmeen tähteen', () => {
+test('vanhan tallennuksen neljän tähden joukkue arvotaan kerran uudelleen kolmeen tähteen', () => {
   const st = cleanStore({}); [...st.roster, ...st.subs].forEach((q) => { q.skill = q.skill.map(() => 4); });
   const old = { ...JSON.parse(JSON.stringify(st)), version: 3 }, now = cleanStore(old), level = teamLevel(now.roster.map((q) => q.skill));
   assert.ok(level >= 3 && level <= 3.2, String(level)); assert.deepEqual(cleanStore(JSON.parse(JSON.stringify(now))), now);
-  assert.equal(teamLevel(cleanStore({ ...old, version: 4 }).roster.map((q) => q.skill)), 4);
+  assert.equal(teamLevel(cleanStore({ ...old, version: 6 }).roster.map((q) => q.skill)), 4, 'uutta tallennusta ei arvota uudelleen');
 });
 
 test('ohjaimen malli: tunnistus, nimet ja oletusnapit', () => {

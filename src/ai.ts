@@ -3,7 +3,7 @@
 import { EDGE, READ, edge } from './skills.ts';
 import { GOAL } from './config.ts';
 import { CORNER, atPoint, boxPlay, cornerMate, cornerPlay, midPlay, midRetreat, midRunner, openPlay, opening, runner } from './tactics.ts';
-import { planAttack, planDefend, planHunters, planStay, planStyle, planWaits } from './plans.ts';
+import { hunting, netRoute, planAttack, planDefend, planHunters, planStay, planStyle, planWaits } from './plans.ts';
 import { BENCH_DOOR, DT, MATCH, MOVES, SETPLAY, levelOf, padOf, random, type Player, type Tackle, type Team, type World, takerSpot } from './sim.ts';
 
 export type Act = 'passLow' | 'passHigh' | 'shoot' | Tackle | 'deke' | 'poke' | 'block' | 'release';
@@ -122,7 +122,7 @@ export function aiCommand(w: World, i: number): Command {
 export const QUARTER = 10;
 function yielded(w: World, p: Player): Player | null {
   const b = w.ball;
-  if (p.team !== 'away' || !w.ai || p.changing || padOf(w, 'away') || !levelOf(w).room || b.y < QUARTER || stray(w)) return null;
+  if (p.team !== 'away' || !w.ai || p.changing || padOf(w, 'away') || !levelOf(w).room || b.y < QUARTER || hunting(w, 'away') || stray(w)) return null;
   const i = b.owner ?? (b.kind === 'pass' && b.last === 'home' ? w.passTarget : null), o = i === null ? null : w.players[i];
   return o && o.team === 'home' && o.y > QUARTER - 1 ? o : null;
 }
@@ -297,12 +297,18 @@ function defend(w: World, p: Player, owner: Player | null): Command {
     let ty = slow ? b.y : carrierFoe.y + carrierFoe.vy * 0.22 + (gy / gl) * gap;
     // Toinen ja kolmas karvaaja tulevat pallolle eri sivuilta, eivät samaan jonoon
     if (rank > 0) { const side = (rank === 1) === (p.x > pack[0].x) ? 1 : -1, off = near < 2.4 ? 0.3 : 1.2; tx = b.x + carrierFoe.vx * 0.2 + side * off; ty = b.y + carrierFoe.vy * 0.2; }
-    if (near < 1.8 && clearance([carrierFoe], p, { x: tx, y: ty }) < 0.8) {
+    // Kellon laukaisema karvaus menee maalin taakse verkon ympäri, ei juokse sitä päin
+    const way = hunting(w, p.team) ? netRoute(p, { x: tx, y: ty }) : { x: tx, y: ty }, detour = Math.hypot(way.x - tx, way.y - ty) > 1;
+    if (detour) { tx = way.x; ty = way.y; }
+    else if (near < 1.8 && clearance([carrierFoe], p, { x: tx, y: ty }) < 0.8) {
       // Pallollinen on edessä: kierrä se lyhyempää kautta
       const ox = p.x - carrierFoe.x, oy = p.y - carrierFoe.y, turn = ox * (ty - carrierFoe.y) - oy * (tx - carrierFoe.x) > 0 ? 1 : -1;
-      tx = p.x - (oy / near) * turn * 1.5 + (ox / near) * 0.4; ty = p.y + (ox / near) * turn * 1.5 + (oy / near) * 0.4;
+      const go = (t: number) => ({ x: p.x - (oy / near) * t * 1.5 + (ox / near) * 0.4, y: p.y + (ox / near) * t * 1.5 + (oy / near) * 0.4 });
+      let to = go(turn);
+      if (hunting(w, p.team)) { const q = netRoute(p, to); if (Math.hypot(q.x - to.x, q.y - to.y) > 0.3) to = go(-turn); } // verkko tiellä: toiselta puolelta
+      tx = to.x; ty = to.y;
     }
-    const cmd = goTo(p, tx, ty, 2.6, 0.15, 0.7);
+    const cmd = goTo(p, tx, ty, 2.6, 0.15, detour ? 0.2 : 0.7);
     const rate = (!padOf(w, p.team) ? AI.pokeRate : AI.matePokeRate) * drive(w, p);
     if (dist(p, b) < 1.5 && p.pokeWait <= 0 && p.stun <= 0 && random(w) < rate * DT) cmd.act = 'poke';
     else if (near < 2.1 && p.tackleWait <= 0 && p.stun <= 0 && !carrierFoe.deke) {

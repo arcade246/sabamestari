@@ -93,7 +93,7 @@ export function turnWorld(w: World): World {
   const r = w.restart, s = w.setPlay, d = w.draw, b = w.ball;
   return { ...w, ...turnPad(w.guest ?? w), guest: turnPad(w),
     players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls), shootout: w.shootout && { ...w.shootout, turn: foe(w.shootout.turn), order: swap(w.shootout.order), kicks: swap(w.shootout.kicks), winner: w.shootout.winner && foe(w.shootout.winner) }, solo: w.solo && { ...w.solo, team: foe(w.solo.team), slot: slot(w.solo.slot) }, gab: { ...w.gab, now: w.gab.now && { ...w.gab.now, slot: slot(w.gab.now.slot) } },
-    chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), plan: swap(w.plan), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
+    chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), plan: swap(w.plan), lines: swap(w.lines), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
     ball: { ...at(b), vx: -b.vx, vy: -b.vy, last: foe(b.last), owner: slot(b.owner), shot: b.shot && { ...b.shot, team: foe(b.shot.team) } },
     ref: { ...at(w.ref), vx: -w.ref.vx, vy: -w.ref.vy, facing: half(w.ref.facing), side: -w.ref.side as 1 | -1 },
     booking: w.booking && { ...w.booking, slot: slot(w.booking.slot) },

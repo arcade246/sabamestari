@@ -5,7 +5,7 @@ import { BenchView, hop, type Walker } from './bench.ts';
 import { PAD, PadReader, padKey, type Raw } from './pad.ts';
 import { createMenu, padSetup, type Launch, type PadInfo } from './menu.ts';
 import type { Seats } from './seats.ts';
-import { formatOf, verdict, whistleOf, lastGame, myGame, opponentOf, recordGame, type Lines, type Season } from './season.ts';
+import { formatOf, verdict, lastGame, myGame, opponentOf, recordGame, type Lines, type Season } from './season.ts';
 import { helpLines, keyName } from './keys.ts';
 import { Buf, textWidth } from './raster.ts';
 import { REPLAY, Replay, type Scene } from './replay.ts';
@@ -24,11 +24,12 @@ import { GuestTable, HostTable, type Reason } from './p2p.ts';
 import type { Lobby, ServerMsg, Status } from './room.ts';
 import { shownNow, viewSize } from './view.ts';
 import { syncCareer } from './career.ts';
-import { matchSkills } from './growth.ts';
+import { freshFoes } from './career.ts';
+import { INJURIES, fieldSkills, fielded } from './growth.ts';
 import { TROPHIES, trophySprite } from './trophy.ts';
 import { planHint, planOf, rethink, setPlan, type Plan } from './plans.ts';
-import { HOME_NET } from './extras.ts';
-import { type Mode, calls, loadStore, rulesFor, saveStore } from './store.ts';
+import { HOME_NET, OWN_STAR } from './extras.ts';
+import { type Mode, calls, callsFor, seasonCalls, loadStore, rulesFor, saveStore } from './store.ts';
 import { refereeKit, RIVALS, awayKit, hex, inkOn, type Club } from './teams.ts';
 import { BOOKING, DT, SHOOTOUT, QUICK, FALL, HITIN, LEVELS, MATCH, PASS, PENALTY, defaultRules, drawTarget, emptyStat, nextPeriod, seated, skipToDraw, chargePower, meterSpread, createWorld, dekeArm, keeperHolds, misfit, newGame, nextPlayer, passPreview, step, type Input, type Player, type Team, type World } from './sim.ts';
 
@@ -39,7 +40,7 @@ const world = createWorld();
 const $ = <T extends HTMLElement>(q: string) => document.querySelector<T>(q)!;
 
 // ---------- Asetukset ----------
-const store = loadStore();
+const store = loadStore(OWN_STAR);
 const sound = new Sound(), ears = new Ears();
 /** Äänet kuuluvat vain omassa pelissä, eivät valikon taustaottelussa. */
 const hear = () => { if (launch) for (const c of ears.hear(world)) sound.play(local && c.id === 'groan' ? { ...c, id: 'roar' } : c); }; // samalla koneella kumpikin maali on jonkun oma
@@ -50,11 +51,12 @@ function showMute() {
   const b = $('#mute'), text = store.muted ? 'Äänet päälle' : 'Mykistä äänet';
   b.setAttribute('aria-pressed', String(store.muted)); b.setAttribute('aria-label', text); b.title = text;
 }
-/** Tuomarin linja: kaksinpelin ja muiden ottelujen omat asetukset, sarjakaudella sarjatason mukaan. */
+const nowSeason = (): Season | null => { const kind = seasonKind(); return kind ? store.seasons[kind] : null; };
+/** Tuomarin linja: kaksinpelin ja muiden ottelujen omat asetukset, turnauksessa ja sarjassa sen alussa valittu tai sarjatason mukainen. */
 function refereeing() {
   if (local) return calls(store.duoFoul, store.duoStrict);
-  const kind = seasonKind(), season = kind ? store.seasons[kind] : null, by = season && whistleOf(formatOf(season));
-  return by ? calls(by, by) : calls(store.foul, store.strict);
+  const season = nowSeason(), c = season ? seasonCalls(season) : launch?.kind === 'single' ? callsFor(store.single.level, store.single) : callsFor(store.level, store);
+  return calls(c.foul, c.strict);
 }
 function applySettings() {
   const at = foe ? foe.floor : away ? rival.floor : store.floor, floor = FLOORS[at], board = BOARDS[store.board], key = `${at}|${store.board}|${store.ads}|${bench.flip}`;
@@ -103,11 +105,13 @@ function dressTeams() {
     document.body.style.setProperty(`--${team}-ink`, hex(inkOn(kit.jersey)));
   }
 }
+/** Oma kokoonpano: turnauksessa ja sarjassa loukkaantuneiden tilalla ovat varapelaajat. Kopio, joten kokoonpanon vaihto ei sotke käynnissä olevaa ottelua. */
+function ownCards() { const kind = seasonKind(), season = kind ? store.seasons[kind] : null, all = [...store.roster, ...store.subs]; return season ? fielded(season.squad).map((i) => all[i]) : [...store.roster]; }
 /** Omat taidot: turnauksessa ja sarjassa sen oma kehitys ja vire, muuten joukkueen perustaso. */
-function ownSkills() { const kind = seasonKind(), season = kind ? store.seasons[kind] : null; return season ? matchSkills(season.squad) : cards.home.map((c) => c.skill); }
+function ownSkills() { const kind = seasonKind(), season = kind ? store.seasons[kind] : null; return season ? fieldSkills(season.squad) : cards.home.map((c) => c.skill); }
 function begin(ai: boolean, options: Parameters<typeof newGame>[2]) {
   world.seed = 1 + Math.floor(Math.random() * 2147483000); // joka ottelu on erilainen
-  cards = { home: [...store.roster], away: store.rivals[rivalId] }; // kopio: kokoonpanon vaihto ei sotke käynnissä olevaa ottelua
+  cards = { home: ownCards(), away: store.rivals[rivalId] };
   const all = { ...options, numbers: { home: cards.home.map((c) => c.number), away: cards.away.map((c) => c.number) },
     ...(launch?.kind !== 'local' && { skills: { home: ownSkills(), away: cards.away.map((c) => c.skill) } }) }; // kaksinpelissä kaikki ovat tasavahvoja
   newGame(world, ai, all);
@@ -137,9 +141,10 @@ function play(next: Launch) {
   face(season && game ? season.teams[opponentOf(game)] : store.rival < 0 ? randomRival() : store.rival);
   away = season && game ? game.a !== 0 : next.kind === 'single' && (store.venue === 'any' ? Math.random() < 0.5 : store.venue === 'away');
   menu.close();
+  const setup = season ?? (next.kind === 'single' ? store.single : store);
   begin(true, {
-    level: season ? season.level : store.level, rules: rulesFor(season ? season.minutes : store.minutes, store.times),
-    knockout: season !== null && season.rounds[season.round].knockout,
+    level: setup.level, rules: { ...rulesFor(setup.minutes, store.times), ...(season && { injury: INJURIES.rate }), ...(seasonKind() === 'career' && freshFoes(store.career) && { fresh: true }) },
+    knockout: season ? season.rounds[season.round].knockout : next.kind === 'single' && store.single.extra,
     ...(next.kind !== 'drill' && { plans: { home: planOf(store.tactic), away: { ...rival.style } } }),
   });
 }
@@ -188,7 +193,7 @@ function finish() {
     return;
   }
   const lines = (team: Team): Lines => cards[team].map((c) => { const q = world.stats[team][c.number]; return [q?.goals ?? 0, q?.assists ?? 0]; });
-  if (season) recordGame(season, home, away, world.period > MATCH.periods, { mine: lines('home'), theirs: lines('away'), stats: cards.home.map((c) => world.stats.home[c.number] ?? emptyStat()) }, world.shootout !== null);
+  if (season) recordGame(season, home, away, world.period > MATCH.periods, { mine: lines('home'), theirs: lines('away'), stats: cards.home.map((c) => world.stats.home[c.number] ?? emptyStat()), hurt: cards.home.flatMap((c, i) => (world.bench.home.some((q) => q.hurt && q.number === c.number) ? [i] : [])) }, world.shootout !== null);
   if (season && kind === 'career') syncCareer(store.career!, season);
   addMatch(cards.home, world, 'home'); addMatch(cards.away, world, 'away');
   saveStore(store);
@@ -198,6 +203,8 @@ function finish() {
   celebrate(prize);
   if (prize) { championText(season!); return; }
   showBest();
+  const hurt = season && season.winner === null && menu.hurtText(season);
+  if (hurt) setText($('#final'), `${$('#final').textContent}. ${hurt}`);
   const end = season && menu.seasonEnd(season);
   if (end) setText($('#final'), `${$('#final').textContent}. ${end}`);
   setText($('#again'), season ? 'Jatka' : 'Uusi ottelu');
@@ -302,7 +309,7 @@ function netState(w: World, s: Status) {
 }
 /** Taukovalikon Jatka-nappi: palvelin päättää, milloin peli jatkuu. */
 const netResume = () => net!.send({ t: netMenu === 'pause' ? 'resume' : 'ready' });
-const menu = createMenu({ store, save: () => saveStore(store), apply: applySettings, play, resume, shownNow: () => shownNow(vh), pad: () => padRaw, pads: () => padList, online: () => net !== null, duo: () => local !== null,
+const menu = createMenu({ store, save: () => saveStore(store), apply: applySettings, play, resume, shownNow: () => shownNow(vh), pad: () => padRaw, pads: () => padList, online: () => net !== null, duo: () => local !== null, single: () => launch?.kind === 'single', season: nowSeason,
   lan: LAN && HOME_NET, quit: () => showMenu(drill ? 'drill' : seasonKind()), lobbySend: (m) => net?.send(m) });
 
 // ---------- Näppäimistö ----------
@@ -794,6 +801,24 @@ function draw(seconds = 0) {
   camY = cam;
   if (replay.on) drawReplay();
 }
+/** Numerot 0-9 kentän pintaan: 5 x 7 ruutua, rivit ylhäältä alas. */
+const DIGITS = ['01110 11011 11011 11011 11011 11011 01110', '00110 01110 00110 00110 00110 00110 01111', '01110 11011 00011 00110 01100 11000 11111', '11110 00011 00011 01110 00011 00011 11110', '00011 00111 01111 11011 11111 00011 00011',
+  '11111 11000 11110 00011 00011 11011 01110', '01110 11000 11000 11110 11011 11011 01110', '11111 00011 00011 00110 00110 01100 01100', '01110 11011 11011 01110 11011 11011 01110', '01110 11011 11011 01111 00011 00011 01110'].map((d) => d.split(' '));
+/** Erän viimeiset 10 sekuntia kentän pinnassa molempien puoliskojen keskellä lattian vaaleana sävynä. Pelaajat ja pallo piirtyvät päälle. */
+const LAST = { from: 10, cell: 0.8, tone: 0.28, flash: 0.17 }; // cell = numeron ruudun sivu (m), tone = kuinka paljon numero erottuu lattiasta (0-1), flash = lisä sekunnin vaihtuessa
+function drawLast(X: (x: number) => number, Y: (y: number) => number) {
+  const left = Math.ceil(world.clock);
+  if (launch === null && !net || !world.ai || drill || world.shootout || world.over || world.breakTime > 0 || left < 1 || left > LAST.from) return;
+  const text = [...String(left)].map(Number), wide = text.length * 6 - 1, c = LAST.cell;
+  ctx.fillStyle = lineColor; ctx.globalAlpha = LAST.tone + LAST.flash * Math.max(0, 1 - (left - world.clock) * 3); // kirkastuu sekunnin vaihtuessa
+  for (const side of [-1, 1]) text.forEach((d, n) => DIGITS[d].forEach((row, j) => {
+    for (let i = 0; i < 5; i++) if (row[i] === '1') {
+      const x = (n * 6 + i - wide / 2) * c, y = side * RINK.halfL / 2 + (j - 3.5) * c, l = X(x), top = Y(y);
+      ctx.fillRect(l, top, X(x + c) - l, Y(y + c) - top);
+    }
+  }));
+  ctx.globalAlpha = 1;
+}
 function drawScene(slow: boolean) {
   const trail = slow ? trails.replay : trails.game;
   const ball = view.ball;
@@ -807,6 +832,7 @@ function drawScene(slow: boolean) {
   ctx.fillStyle = '#1f2338';
   ctx.fillRect(0, 0, vw, vh);
   ctx.drawImage(arena.back[Math.floor(view.time * (view.goalTimer > 0 ? 8 : 3.2)) % 4], ax, ay);
+  if (!slow) drawLast(X, Y);
   drawBench(ox, oy);
   const demo = view.autopilot || slow || view.breakTime > 0 || view.over, shift = scene.offsets;
   const PX_ = (i: number) => X(view.players[i].x + shift[i].x), PY_ = (i: number) => Y(view.players[i].y + shift[i].y);
@@ -925,19 +951,6 @@ function drawEnergy() {
 }
 const setText = (el: Element, s: string) => { if (el.textContent !== s) el.textContent = s; };
 const minutes = (t: number, pad: number) => { const s = Math.ceil(t); return `${String(Math.floor(s / 60)).padStart(pad, '0')}:${String(s % 60).padStart(2, '0')}`; };
-/** Erän viimeiset 10 sekuntia isoina keltaisina numeroina kentän laidan ulkopuolella. Kapealla ruudulla numero on tulostaulussa. */
-let lastShown = '';
-function drawLast() {
-  const box = $('#last'), left = Math.ceil(world.clock), on = launch !== null && world.ai && !drill && !world.shootout && !world.over && world.breakTime <= 0 && left > 0 && left <= 10 && !menu.isOpen && !replay.on;
-  box.hidden = !on;
-  if (!on) { lastShown = ''; return; }
-  const view = canvas.getBoundingClientRect(), px = view.width / vw, room = innerWidth - (view.left + (Math.floor(vw / 2) + RINK.halfW * PX + 6) * px), side = room >= 74;
-  const text = String(left), key = `${text}|${side}|${Math.round(room)}`;
-  if (key === lastShown) return;
-  lastShown = key; setText(box, text);
-  if (side) { document.body.append(box); box.style.cssText = `right:0;top:52px;width:${Math.round(room)}px;--size:${Math.round(Math.min(120, room * 0.8))}px`; } else { $('.board').append(box); box.style.cssText = '--size:64px'; }
-  box.className = side ? '' : 'in'; void box.offsetWidth; box.classList.add('tick');
-}
 /** Rangaistuslaukauskilpailun tulokset: yksi ruutu jokaisesta vedosta. */
 let kicksKey = '';
 function drawKicks() {
@@ -1006,7 +1019,6 @@ function key(a: keyof typeof store.keys, team: Team = 'home') {
 function drawHud() {
   $('#replay').hidden = $('#dim').hidden = !replay.on; fullButton.hidden = !canFull || replay.on; $('#mute').hidden = $('#off').hidden = replay.on; $('.bar').hidden = replay.on || menu.isOpen;
   drawEnergy();
-  drawLast();
   led(hud.clock, world.ai && !drill && !world.shootout ? minutes(world.clock, 2) : '--:--');
   setText($('#period'), drill ? drillName(drill) : world.shootout ? 'Rankkarit' : world.period > MATCH.periods ? 'Jatkoaika' : `${world.period}. erä`);
   setText($('#shots'), world.roam ? String(world.onGoal.home) : `${world.onGoal.home} - ${world.onGoal.away}`);

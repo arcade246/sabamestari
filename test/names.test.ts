@@ -39,11 +39,11 @@ test('varapelaajan vaihto kokoonpanoon, maalivahti pysyy ja tallennus säilyy', 
   const same = cleanSubs([{ number: s.roster[0].number, name: 'X Y', skill: [9] }, 'x'], s.roster); assert.equal(new Set([...s.roster, ...same].map((c) => c.number)).size, 13); assert.ok(same.every((c) => validSkill(c.skill, 0)));
 });
 
-test('pistepörssi seuraa pelaajaa vaihdossa, varapelaaja ei saa otteluita', () => {
+test('pistepörssi seuraa pelaajaa vaihdossa, varapelaaja ei saa otteluita ilman loukkaantumisia', () => {
   const s = createSeason('sarja12', 'normal', 2, 4), lines = Array.from({ length: 11 }, (_, i): [number, number] => (i === 1 ? [3, 1] : [0, 0]));
   recordGame(s, 3, 1, false, { mine: lines, theirs: [] }); assert.deepEqual(s.scorers[0][1], [1, 3, 1]); assert.deepEqual(s.scorers[0][11], [0, 0, 0]);
   swapScorers(s, 1, 11); assert.deepEqual(s.scorers[0][11], [1, 3, 1]); assert.deepEqual(s.scorers[0][1], [0, 0, 0]);
-  while (myGame(s)) simulateMine(s);
+  while (myGame(s)) { s.squad.out.fill(0); simulateMine(s); } // kukaan ei ole loukkaantuneena
   assert.deepEqual(s.scorers[0][11], [1, 3, 1]); assert.equal(s.scorers[0][1][0], 10); assert.equal(scorers(s, 0).length, 13);
   const old = JSON.parse(JSON.stringify(s)); old.scorers[0].length = 11; const c = cleanSeason(old)!; assert.equal(c.scorers[0].length, 13); assert.deepEqual(c.scorers[0].slice(0, 11), s.scorers[0].slice(0, 11));
 });

@@ -6,7 +6,7 @@ const LINEUP = 11, KEEPER = 5;
 /** Ominaisuuden muutos viime ottelussa: up = nousi puoli tähteä, muuten laski. */
 export type Change = { slot: number; skill: number; up: boolean };
 /** Joukkueen oma kopio tähdistä yhden turnauksen tai sarjan ajan. Rivit ovat kokoonpano ja varapelaajat. step = matka seuraavaan puolen tähden muutokseen (-1..1), form = vire seuraavassa ottelussa, start = pelaajan taso alussa. */
-export type Squad = { skill: number[][]; step: number[]; form: number[]; start: number[]; changes: Change[] };
+export type Squad = { skill: number[][]; step: number[]; form: number[]; start: number[]; changes: Change[]; out: number[]; weak: boolean[] }; // out = kuinka monta seuraavaa ottelua loukkaantunut on poissa, weak = juuri parantunut, tähden heikompi seuraavassa ottelussa
 
 /** rise = puolen tähden askelia ottelussa, kun suoritus on 1. fall = laskun osuus noususta. keeper = maalivahdilla on vain kolme taitoa, joten askel on isompi. sim = simuloidun ottelun paino. */
 export const GROWTH = { cup: 2.5, league: 1.1, fall: 0.4, keeper: 0.5, sim: 0.7 };
@@ -14,11 +14,36 @@ export const GROWTH = { cup: 2.5, league: 1.1, fall: 0.4, keeper: 0.5, sim: 0.7 
 export const FORM = { great: 0.75, good: 0.4, bad: -0.65 };
 
 const mean = (a: number[]) => a.reduce((t, v) => t + v, 0) / a.length, clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-export const newSquad = (skills: number[][]): Squad => ({ skill: skills.map((s) => [...s]), step: skills.map(() => 0), form: skills.map(() => 0), start: skills.map(mean), changes: [] });
+export const newSquad = (skills: number[][]): Squad => ({ skill: skills.map((s) => [...s]), step: skills.map(() => 0), form: skills.map(() => 0), start: skills.map(mean), changes: [], out: skills.map(() => 0), weak: skills.map(() => false) });
+/** Loukkaantumiset turnauksissa ja sarjoissa. days = 1-5 ottelun kestojen painot, ensimmäinen on loukkaantumisottelu. most = poissa enintään ottelun alkaessa, rate = pelatun ottelun kerroin, sim = todennäköisyys simuloidussa. */
+export const INJURIES = { days: [30, 25, 20, 15, 10], most: 2, rate: 6, sim: 0.25, weaker: 1 };
+const SUB_FORWARD = 11, SUB_BACK = 12;
+/** Ketkä pelaavat: paikka -> pelaajan rivi. Loukkaantuneen tilalle nousee varapelaaja, ensisijaisesti saman pelipaikan. Loukkaantunut palaa omalle paikalleen itsestään. */
+export function fielded(q: Squad): number[] {
+  const free = [SUB_FORWARD, SUB_BACK].filter((i) => q.skill[i] && !q.out[i]);
+  return Array.from({ length: LINEUP }, (_, i) => {
+    if (!q.out[i] || !free.length) return i;
+    const like = [3, 4, 9, 10].includes(i) ? SUB_BACK : SUB_FORWARD;
+    return free.splice(Math.max(0, free.indexOf(like)), 1)[0];
+  });
+}
+/** Ottelun jälkeen: poissaolot lyhenevät ja uudet loukkaantumiset alkavat. hurt = ottelussa loukkaantuneiden paikat. */
+export function heal(q: Squad, field: number[], hurt: number[], random: () => number) {
+  q.weak = q.out.map((n) => n === 1); q.out = q.out.map((n) => Math.max(0, n - 1));
+  for (const place of hurt) {
+    const i = field[place]; if (i === undefined || i === KEEPER) continue;
+    let r = random() * INJURIES.days.reduce((a, b) => a + b, 0), away = 0;
+    while (away < INJURIES.days.length - 1 && (r -= INJURIES.days[away]) >= 0) away++;
+    if (q.out.filter((n) => n > 0).length >= INJURIES.most) away = 0;
+    q.out[i] = away; q.weak[i] = away === 0; q.form[i] = 0;
+  }
+}
 /** Taidot seuraavaan otteluun vireen kanssa. */
-export const matchSkills = (q: Squad): number[][] => q.skill.map((s, i) => s.map((v) => clamp(v + q.form[i], 1, 5)));
+export const matchSkills = (q: Squad): number[][] => q.skill.map((s, i) => s.map((v) => clamp(v + q.form[i] - (q.weak[i] ? INJURIES.weaker : 0), 1, 5)));
+/** Taidot paikoittain: loukkaantuneen tilalla on varapelaaja. */
+export const fieldSkills = (q: Squad): number[][] => { const all = matchSkills(q); return fielded(q).map((i) => all[i]); };
 export function swapSquad(q: Squad, a: number, b: number) {
-  for (const list of [q.skill, q.step, q.form, q.start] as unknown[][]) [list[a], list[b]] = [list[b], list[a]];
+  for (const list of [q.skill, q.step, q.form, q.start, q.out, q.weak] as unknown[][]) [list[a], list[b]] = [list[b], list[a]];
   for (const c of q.changes) c.slot = c.slot === a ? b : c.slot === b ? a : c.slot;
 }
 /** Tallennuksen tarkistus: viallinen alkaa alusta joukkueen omilla tähdillä. */
@@ -26,7 +51,10 @@ export function cleanSquad(v: unknown, skills: number[][]): Squad {
   const q = v as Squad, n = skills.length, list = (a: unknown, ok: (x: number) => boolean) => Array.isArray(a) && a.length === n && a.every((x) => typeof x === 'number' && ok(x));
   const good = q && Array.isArray(q.skill) && q.skill.length === n && q.skill.every(validSkill) && list(q.step, (x) => Math.abs(x) <= 1) && list(q.form, (x) => [-0.5, 0, 0.5, 1].includes(x)) && list(q.start, (x) => x >= 1 && x <= 5)
     && Array.isArray(q.changes) && q.changes.every((c) => c && q.skill[c.slot]?.[c.skill] !== undefined && typeof c.up === 'boolean');
-  return good ? q : newSquad(skills);
+  if (!good) return newSquad(skills);
+  const hurt = list(q.out, (x) => Number.isInteger(x) && x >= 0 && x < INJURIES.days.length) && !q.out[KEEPER] && q.out.filter((x) => x > 0).length <= INJURIES.most && Array.isArray(q.weak) && q.weak.length === n && q.weak.every((x) => typeof x === 'boolean');
+  if (!hurt) { q.out = skills.map(() => 0); q.weak = skills.map(() => false); } // vanhassa tallennuksessa niitä ei ole
+  return q;
 }
 
 /** Suorituksen pisteet ja odotus pelipaikoittain, kun erä on yhden minuutin ja joukkueet tasaväkisiä (mitattu tekoälyn otteluista). sd = tavallinen vaihtelu. */
@@ -57,12 +85,13 @@ export function performance(slot: number, level: number, m: Played): number {
   return clamp(0.6 * z + team, -1, 1.5);
 }
 
-/** Ottelun vaikutus kokoonpanoon: uusi vire ja pysyvä kehitys. Varapelaajan vire palautuu, kun hän ei pelaa. */
-export function develop(q: Squad, m: Played, kind: 'cup' | 'league', random: () => number) {
+/** Ottelun vaikutus kokoonpanoon: uusi vire ja pysyvä kehitys. field = pelanneet paikoittain. Vire palautuu, kun ei pelaa. */
+export function develop(q: Squad, m: Played, kind: 'cup' | 'league', random: () => number, field = fielded(q)) {
   q.changes = [];
   for (let i = 0; i < q.skill.length; i++) {
-    if (i >= LINEUP) { q.form[i] = 0; continue; }
-    const level = mean(q.skill[i]), p = performance(i, level, m), s = m.stats[i] ?? emptyStat();
+    const place = field.indexOf(i);
+    if (place < 0) { q.form[i] = 0; continue; }
+    const level = mean(q.skill[i]), p = performance(place, level, m), s = m.stats[place] ?? emptyStat();
     q.form[i] = p >= FORM.great ? 1 : p >= FORM.good ? 0.5 : p <= FORM.bad ? -0.5 : 0;
     // Mitä parempi pelaaja jo on, sitä hitaammin hän kehittyy
     const rate = GROWTH[kind] * (i === KEEPER ? GROWTH.keeper : 1) * (m.sim ? GROWTH.sim : 1);

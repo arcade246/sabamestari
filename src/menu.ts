@@ -12,11 +12,12 @@ import { P2P, cleanCode } from './p2p.ts';
 import { drawTeamName, isUgly } from './names.ts';
 import { SHOWN } from './view.ts';
 import { CAREER, careerMoves, nextSeason, squadLevel, startCareer, syncCareer } from './career.ts';
-import { gained, matchSkills, type Squad } from './growth.ts';
+import { fieldSkills, fielded, gained, type Squad } from './growth.ts';
 import { TROPHIES, trophySprite } from './trophy.ts';
 import { CORNERS, DRILLS, TOTALS } from './drill.ts';
 import { ROAM } from './roam.ts';
-import { CUPS, allCups, pickCup, dropCup, FOULS, PENALTIES, VOLUMES, ADS, LEVEL_IDS, SPEED_IDS, SLOW, TIMES, VENUES, cleanName, defaultTimes, type Mode, type Store, type Strict } from './store.ts';
+import { LEAGUE } from './extras.ts';
+import { setSingleLevel, callsFor, callsLocked, seasonCalls, type Calls, CUPS, allCups, pickCup, dropCup, FOULS, PENALTIES, VOLUMES, ADS, LEVEL_IDS, SPEED_IDS, SLOW, TIMES, VENUES, cleanName, defaultTimes, type Mode, type Store, type Strict } from './store.ts';
 import { ATTACKS, ATTACK_IDS, DEFENCES, DEFENCE_IDS, PICKS, planName, planOf, tacticName } from './plans.ts';
 import type { Plan } from './plans.ts';
 import { PlanDemo } from './planDemo.ts';
@@ -26,7 +27,7 @@ import { DIVISIONS, PATTERNS, PRESETS, RIVALS, drawLooks, clubsIn, SWATCHES, has
 
 export type PadInfo = Raw & { index: number };
 export type Launch = { kind: 'single' } | { kind: 'local'; seats: Seats; rival: number } | { kind: 'drill' } | { kind: 'duel'; via: 'lan' | 'host' } | { kind: 'duel'; via: 'join'; code: string } | { kind: Mode; party?: true }; // party = pokaalijuhlat ilman ottelua
-type Deps = { store: Store; save: () => boolean; apply: () => void; play: (launch: Launch) => void; resume: () => void; shownNow: () => number; pad: () => Raw | null; pads: () => PadInfo[]; online: () => boolean; duo: () => boolean; quit: () => void; lan: boolean; lobbySend: (m: { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'plan'; plan: Plan | null }) => void };
+type Deps = { store: Store; save: () => boolean; apply: () => void; play: (launch: Launch) => void; resume: () => void; shownNow: () => number; pad: () => Raw | null; pads: () => PadInfo[]; online: () => boolean; duo: () => boolean; single: () => boolean; season: () => Season | null; quit: () => void; lan: boolean; lobbySend: (m: { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'plan'; plan: Plan | null }) => void };
 type Screen = 'main' | 'single' | 'drill' | 'cups' | 'cup' | 'league' | 'career' | 'team' | 'clubs' | 'settings' | 'keys' | 'pad' | 'pause' | 'lobby' | 'start' | 'duel' | 'welcome' | 'tactics';
 
 type Child = Node | string | false | null;
@@ -43,9 +44,12 @@ function h(tag: string, props: Record<string, unknown> = {}, ...children: Child[
 }
 /** Viimeksi käytetty koodi, jotta sivun päivitys kesken ottelun ei hukkaa sitä. */
 function recall(set?: string): string { try { if (set) sessionStorage.setItem('sabamestari-koodi', set); return sessionStorage.getItem('sabamestari-koodi') ?? ''; } catch { return ''; } }
+const CAREER_NAME = 'Ura: Pohjalta huipulle';
+/** Uuden turnauksen, sarjan ja uran aloitussivulla: missä tallennus on ja milloin se katoaa. */
+const saveNote = (what: string) => h('p', { class: 'note' }, h('b', {}, 'Tallennus: '), `${what} tallentuu itsestään vain tämän selaimen muistiin. Se katoaa, jos poistat selaimen evästeet ja sivustotiedot, esimerkiksi selaushistorian tyhjennyksen yhteydessä, tai pelaat yksityisessä ikkunassa.`);
 const SHOTS = [{ value: true, name: 'Nopeat' }, { value: false, name: 'Hitaat' }];
 const LEVEL_INFO: Record<Level, string> = {
-  easy: 'Rauhallinen vauhti. Vastustaja ei karvaa omalla neljännekselläsi ja taklaa harvoin. Omat pelaajat eivät väsy.',
+  easy: 'Rauhallinen vauhti. Vastustaja karvaa omalla neljännekselläsi vasta hetken päästä ja taklaa harvoin. Omat pelaajat eivät väsy, ja ketjut vaihtuvat pelikatkoilla.',
   normal: 'Hieman hitaampi peli ja tasainen vastus. Omat pelaajat väsyvät hitaasti.',
   hard: 'Täysi vauhti ja täysi vastus.',
   extreme: 'Vaikean vauhti, mutta kaikki on kovempaa: tarkat tuomarit, nopea väsyminen, paremmat maalivahdit ja vastustaja, joka karvaa tappiolla joukolla.',
@@ -54,7 +58,7 @@ const LEVEL_INFO: Record<Level, string> = {
 /** Ohjaimen napit: omat tai mallin mukaiset oletukset. */
 export const padSetup = (store: Store, p: Raw) => store.pads[p.id] ?? defaultSetup(p);
 
-export function createMenu({ store, save, apply, play, resume, shownNow, pad, pads, online, duo, quit, lan, lobbySend }: Deps) {
+export function createMenu({ store, save, apply, play, resume, shownNow, pad, pads, online, duo, single, season, quit, lan, lobbySend }: Deps) {
   const root = document.querySelector<HTMLElement>('#menu')!;
   let screen: Screen = 'main', picking = false, confirm = false, club = 0, tab: 'players' | 'kit' = 'players', chosen: Record<Kind, string> = { cup: 'cup8', league: 'liiga' };
   let from: Screen = 'single', mate = false, mid = false, plans = false; // mid = uuden turnauksen valinta jäi kesken; mate = taktiikkanäkymä on kaksinpelin pelaajan 2; mistä taktiikkanäkymään tultiin, voiko taktiikkaa vaihtaa tällä tauolla
@@ -86,13 +90,18 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
         onclick: () => { set(o.value); commit(); render(true); } }, o.name))));
   }
   const levelRow = () => choice('Vaikeustaso', LEVEL_IDS.map((l) => ({ value: l, name: LEVELS[l].name })), store.level, (v) => { store.level = v; });
-  const minutesRow = () => choice('Erän pituus', [1, 2, 3].map((m) => ({ value: m, name: `${m} min` })), store.minutes, (v) => { store.minutes = v; });
+  const minutesRow = () => choice('Erän pituus', MINUTES, store.minutes, (v) => { store.minutes = v; });
   const slowRow = () => choice('Maalin hidastus', SLOW.map((v) => ({ value: v, name: v ? `${v} %` : 'Pois' })), store.slow, (v) => { store.slow = v; });
+  const MINUTES = [1, 2, 3].map((m) => ({ value: m, name: `${m} min` }));
   const EXTRA = [{ value: true, name: 'Jatkoaika ja rankkarit' }, { value: false, name: 'Jää tasan' }], EXTRA_INFO = 'Jatkoaika on 1 minuutti ja ensimmäinen maali voittaa. Jos ottelu on yhä tasan, ratkaisevat rangaistuslaukaukset: paras viidestä, sitten pari kerrallaan.';
   /** Turnauksen tai sarjan pokaalin kuva. */
   const trophy = (id: string, size = 3) => { const p = trophySprite(id), c = h('canvas', { width: p.width, height: p.height, class: 'trophy', style: `width:${p.width * size}px`, 'aria-hidden': 'true' }) as HTMLCanvasElement; c.getContext('2d')!.drawImage(p, 0, 0); return c; };
   /** two = kaksinpelin omat valinnat. */
-  const strictRows = (two: boolean) => { const f = two ? 'duoFoul' : 'foul', s = two ? 'duoStrict' : 'strict'; return [choice('Rikkeet', FOULS, store[f], (v) => { store[f] = v; }), choice('Jäähyt', PENALTIES, store[s], (v) => { store[s] = v; }), h('p', {}, strictInfo(store[f]))]; };
+  const duoRows = () => [choice('Rikkeet', FOULS, store.duoFoul, (v) => { store.duoFoul = v; }), choice('Jäähyt', PENALTIES, store.duoStrict, (v) => { store.duoStrict = v; }), h('p', {}, strictInfo(store.duoFoul))];
+  /** Rikkeet ja jäähyt tietokonetta vastaan. Äärimmäisellä tasolla ne on lukittu. */
+  const callRows = (o: Calls, level: Level) => { const c = callsFor(level, o), locked = callsLocked(level); return [choice('Rikkeet', FOULS, c.foul, (v) => { o.foul = v; }, locked), choice('Jäähyt', PENALTIES, c.strict, (v) => { o.strict = v; }, locked), h('p', {}, locked ? 'Äärimmäisellä tasolla rikkeitä ja jäähyjä vihelletään aina paljon.' : strictInfo(c.foul))]; };
+  /** Kesken olevan ottelun linja taukovalikossa. */
+  const nowRows = (): Child[] => { const s = season(); return duo() ? duoRows() : single() ? callRows(store.single, store.single.level) : !s ? callRows(store, store.level) : s.calls ? callRows(s.calls, s.level) : [h('p', {}, whistleText(formatOf(s)))]; };
   const strictInfo = (foul: Strict) => (foul === 'off' ? 'Rikkeitä ei vihelletä, joten jäähyjäkään ei tule.' : 'Rikkeet: kuinka herkästi tuomari viheltää. Jäähyt: kuinka herkästi rikkeestä joutuu jäähylle.');
   /** Välilehdet näkymän yläreunassa. */
   function tabs<T>(label: string, options: { value: T; name: string }[], value: T, set: (v: T) => void) {
@@ -120,19 +129,21 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
         button('Yksittäinen ottelu', () => go('single'), 'big play'),
         button('Kaksinpeli', () => { trouble = ''; go('duel'); }, 'big play'),
         button(allCups(store).some((c) => c.winner === null) ? 'Jatka turnausta' : 'Turnaus', () => go(allCups(store).length ? 'cups' : 'cup'), 'big play'),
-        button(store.seasons.league && store.seasons.league.winner === null ? 'Jatka sarjaa' : 'Sarja', () => go('league'), 'big play'),
-        button(store.career ? 'Jatka uraa' : 'Ura', () => go('career'), 'big play'),
+        LEAGUE && button(store.seasons.league && store.seasons.league.winner === null ? 'Jatka sarjaa' : 'Sarja', () => go('league'), 'big play'),
+        button(store.career ? 'Jatka uraa' : CAREER_NAME, () => go('career'), 'big play'),
         button('Harjoittelu', () => go('drill'), 'big play'),
         button('Oma joukkue', () => go('team')), button('Joukkueet ja pelaajat', () => go('clubs')), button('Asetukset', () => go('settings')), ...controls()),
       !stored && h('p', { class: 'warn' }, 'Selain ei salli tallennusta: valinnat unohtuvat, kun suljet sivun.'),
     ],
     single: () => [
       h('h2', {}, 'Yksittäinen ottelu'),
-        h('label', { class: 'row' }, h('span', {}, 'Joukkue'), h('select', { onchange: (e: Event) => { store.rival = Number((e.target as HTMLSelectElement).value); commit(); } },
-          h('option', { value: -1, selected: store.rival < 0 }, 'Arvotaan'),
-          ...clubOptions(store.rival))),
-        choice('Pelipaikka', VENUES, store.venue, (v) => { store.venue = v; }), levelRow(), h('p', {}, LEVEL_INFO[store.level]), minutesRow(),
-        choice('Rikkeet', FOULS, store.foul, (v) => { store.foul = v; }), choice('Jäähyt', PENALTIES, store.strict, (v) => { store.strict = v; }), store.foul === 'off' && h('p', {}, strictInfo('off')),
+        h('div', { class: 'row' }, h('span', {}, 'Vastustaja'), h('div', { class: 'opts pick' }, h('select', { 'aria-label': 'Vastustaja', onchange: (e: Event) => { store.rival = Number((e.target as HTMLSelectElement).value); commit(); } },
+          h('option', { value: -1, selected: store.rival < 0 }, 'Arvotaan ottelun alkaessa'),
+          ...clubOptions(store.rival)),
+          button('Arvo vastustaja', () => { const was = store.rival; do store.rival = Math.floor(Math.random() * RIVALS.length); while (store.rival === was); commit(); render(true); }))),
+        choice('Pelipaikka', VENUES, store.venue, (v) => { store.venue = v; }),
+        choice('Vaikeustaso', LEVEL_IDS.map((l) => ({ value: l, name: LEVELS[l].name })), store.single.level, (v) => setSingleLevel(store.single, v)), h('p', {}, LEVEL_INFO[store.single.level]),
+        choice('Erän pituus', MINUTES, store.single.minutes, (v) => { store.single.minutes = v; }), choice('Tasapeli', EXTRA, store.single.extra, (v) => { store.single.extra = v; }), store.single.extra && h('p', {}, EXTRA_INFO), ...callRows(store.single, store.single.level),
         ...tacticRow('single'),
       h('div', { class: 'foot' }, back(), button('Aloita ottelu', () => play({ kind: 'single' }), 'go')),
     ],
@@ -177,13 +188,13 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
         h('h2', {}, 'Asetukset'), tabs('Asetukset', [{ value: 'match' as const, name: 'Ottelu' }, { value: 'view' as const, name: 'Näkymä ja äänet' }], part, (v) => { part = v; render(true); }),
         ...(part === 'match' ? [
           ...(main ? [levelRow(), h('p', {}, LEVEL_INFO[store.level]), minutesRow()] : []),
-          ...(online() ? [] : strictRows(!main && duo())),
+          ...(online() ? [] : main ? callRows(store, store.level) : nowRows()),
           choice('Vedot', SHOTS, store.fast, (v) => { store.fast = v; }),
           choice('Vaihdot', [{ value: true, name: 'Automaattinen' }, { value: false, name: 'Vain manuaalinen' }], store.autoLines, (v) => { store.autoLines = v; }),
           h('p', {}, manual()),
           ...(main ? [...TIMES.map((t) => stepper(t.name, store.times[t.id], store.times[t.id] ? `${store.times[t.id]} s` : 'Pois', t.min, t.max, t.step, (v) => { store.times[t.id] = v; })),
             h('div', { class: 'row' }, h('span', {}), h('div', { class: 'opts' }, button('Palauta oletusajat', () => { store.times = defaultTimes(); commit(); render(true); })))] : []),
-          h('p', {}, main ? 'Jäähy ja loppuaika ovat todellisia sekunteja. Kesken olevassa turnauksessa ja sarjassa säilyvät niiden alussa valitut vaikeustaso ja erän pituus.'
+          h('p', {}, main ? `Vaikeustaso, erän pituus, rikkeet ja jäähyt koskevat ${LEAGUE ? 'uusia turnauksia ja sarjoja sekä' : 'uusia turnauksia ja'} harjoittelua. Yksittäisellä ottelulla on omat valintansa. Jäähy ja loppuaika ovat todellisia sekunteja. Kesken olevassa turnauksessa ja ${LEAGUE ? 'sarjassa' : 'uran kaudessa'} säilyvät niiden alussa valitut vaikeustaso, erän pituus, rikkeet ja jäähyt.`
             : online() ? 'Rikkeiden ja jäähyjen herkkyyden valitsee ottelun luoja aulassa.' : duo() ? 'Rikkeet ja jäähyt koskevat tässä vain kaksinpeliä.' : 'Vaikeustason ja ajat voi vaihtaa vain päävalikossa.'),
         ] : [
           shownRow(),
@@ -294,7 +305,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
       h('div', { class: 'players' }, seat('home', `Pelaaja 1: ${store.name}`, 'Keltainen rengas, hyökkää ylös'), seat('away', `Pelaaja 2: ${store.mate < 0 ? 'arvottu joukkue' : RIVALS[store.mate].name}`, 'Sininen rengas, hyökkää alas')),
       h('label', { class: 'row' }, h('span', {}, 'Pelaajan 2 joukkue'), h('select', { onchange: (e: Event) => { store.mate = Number((e.target as HTMLSelectElement).value); commit(); render(true); } },
         h('option', { value: -1, selected: store.mate < 0 }, 'Arvotaan'), ...clubOptions(store.mate, false))),
-      minutesRow(), choice('Pelin nopeus', SPEED_IDS.map((v) => ({ value: v, name: SPEEDS[v] })), store.speed, (v) => { store.speed = v; }), choice('Tasapeli', EXTRA, store.duoExtra, (v) => { store.duoExtra = v; }), h('p', {}, EXTRA_INFO), ...strictRows(true), shownRow(),
+      minutesRow(), choice('Pelin nopeus', SPEED_IDS.map((v) => ({ value: v, name: SPEEDS[v] })), store.speed, (v) => { store.speed = v; }), choice('Tasapeli', EXTRA, store.duoExtra, (v) => { store.duoExtra = v; }), h('p', {}, EXTRA_INFO), ...duoRows(), shownRow(),
       h('p', {}, 'Molemmat joukkueet ovat yhtä vahvoja. Ottelu ei kerry pelaajien tilastoihin.'),
       h('div', { class: 'foot' }, back(), h('button', { type: 'button', class: 'go', disabled: !now, onclick: () => { if (now) play({ kind: 'local', seats: now, rival: store.mate }); } }, 'Aloita ottelu')),
     ];
@@ -388,7 +399,9 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
   const teamName = (s: Season, team: number) => (s.teams[team] < 0 ? store.name : RIVALS[s.teams[team]].name);
 
   /** Tuomarin linja sarjakaudella. */
-  const whistleText = (f: (typeof FORMATS)[number]) => { const by = whistleOf(f); return by === 'low' ? 'Rikkeitä ja jäähyjä vihelletään vähän.' : by ? 'Rikkeitä ja jäähyjä vihelletään normaalisti.' : 'Rikkeet ja jäähyt vihelletään yksittäisen ottelun asetuksilla.'; };
+  const whistleText = (f: (typeof FORMATS)[number]) => { const by = whistleOf(f); return by === 'low' ? 'Rikkeitä ja jäähyjä vihelletään vähän.' : by ? 'Rikkeitä ja jäähyjä vihelletään normaalisti.' : ''; };
+  /** Turnauksen tai sarjan linja lyhyesti. */
+  const callsText = (s: Season) => { const c = seasonCalls(s), name = (v: Strict) => FOULS.find((q) => q.value === v)!.name.toLowerCase(); return s.calls ? `Rikkeet ${name(c.foul)}, jäähyt ${name(c.strict)}.` : whistleText(formatOf(s)); };
   /** Sarjakauden loppu omalle joukkueelle, muuten tyhjä. */
   function seasonEnd(s: Season): string {
     const v = verdict(s), at = formatOf(s).division!;
@@ -400,11 +413,11 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
   /** Uran aloitus. */
   function careerStart(): Child[] {
     return [
-      h('h2', {}, 'Ura'),
-      h('p', {}, `Tavoite on nousta 3. divisioonasta Liigan mestariksi. Joukkueesi pelaajat aloittavat ${one(CAREER.start)} tähden tasolta ja kehittyvät peliesityksistään. Kehitys säilyy kaudesta toiseen.`),
+      h('h2', {}, CAREER_NAME),
+      h('p', {}, `Tavoite on nousta 3. divisioonasta Liigan mestariksi. Joukkueesi pelaajat aloittavat ${one(CAREER.start)} tähden tasolta ja kehittyvät peliesityksistään. Kehitys säilyy kaudesta toiseen, ja nopeasti noussut joukkue on uuden sarjan heikoimpia.`),
       h('ul', { class: 'steps' }, ...[3, 2, 1, 0].map((d) => h('li', {}, h('b', {}, DIVISIONS[d].name), ` vastustajat ${starText(DIVISIONS[d].stars)}, vaikeus ${LEVELS[CAREER.levels[d]].name}`))),
-      h('p', {}, 'Joka sarjassa on 10 joukkuetta ja 9 ottelua. Kaksi nousee ja kaksi putoaa, myös muissa sarjoissa. Kun nouset, joukkueesi vahvistuu vähintään uuden sarjan keskitasolle. Pudotessa tähdet säilyvät.'),
-      minutesRow(), ...tacticRow('career'),
+      h('p', {}, 'Joka sarjassa on 10 joukkuetta ja 9 ottelua. Kaksi nousee ja kaksi putoaa, myös muissa sarjoissa. Joukkueesi ei kuitenkaan aloita kautta sarjan heikoimpana. Pudotessa tähdet säilyvät.'),
+      minutesRow(), ...tacticRow('career'), saveNote('Ura'),
       h('div', { class: 'foot' }, back(), button('Aloita ura', () => { const n = startCareer(ownSkills(), store.minutes, seed()); store.career = n.career; store.seasons.career = n.season; commit(); go('career'); }, 'go')),
     ];
   }
@@ -455,10 +468,11 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
           h('button', { type: 'button', 'aria-pressed': chosen[kind] === f.id ? 'true' : 'false', onclick: () => { chosen[kind] = f.id; render(true); } }, trophy(f.id, 2), h('div', {}, h('b', {}, f.name), h('small', {}, f.info), f.division !== undefined && h('small', {}, `Vastustajat keskimäärin ${starText(DIVISIONS[f.division].stars)}`), h('small', { class: 'prize' }, TROPHIES[f.id].name)))))]),
         kind === 'league' && h('p', {}, `Oma joukkueesi: ${starsOf(store.roster)}. ${whistleText(FORMATS.find((f) => f.id === chosen.league)!)}`),
         levelRow(), kind === 'cup' && choice('Vastustajien taso', FOE_STARS.map((v) => ({ value: v, name: v ? starText(v) : 'Vaihtelee' })), store.foeStars, (v) => { store.foeStars = v; }),
-        minutesRow(), ...tacticRow(kind), full && h('p', { class: 'warn' }, `Turnauksia voi olla ${CUPS}. Poista ensin jokin vanha.`),
+        minutesRow(), ...(kind === 'cup' || !whistleOf(FORMATS.find((f) => f.id === chosen.league)!) ? callRows(store, store.level) : []), ...tacticRow(kind), saveNote(kind === 'cup' ? 'Turnaus' : 'Sarja'), full && h('p', { class: 'warn' }, `Turnauksia voi olla ${CUPS}. Poista ensin jokin vanha.`),
         h('div', { class: 'foot' }, back(),
           !full && button(`Aloita ${word}`, () => {
             if (kind === 'cup') pickCup(store, createCup(chosen.cup, store.level, store.minutes, seed(), ownSkills(), store.foeStars)); else store.seasons[kind] = createSeason(chosen[kind], store.level, store.minutes, seed(), ownSkills());
+            const made = store.seasons[kind]!; if (!whistleOf(formatOf(made))) made.calls = callsFor(store.level, store);
             commit(); go(kind);
           }, 'go')),
       ];
@@ -466,7 +480,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
     if (!s) return careerStart();
     const f = formatOf(s), game = myGame(s), round = s.rounds[s.round], done = s.winner !== null;
     const next = game ? h('div', { class: 'next hot' }, h('small', { class: 'tag' }, 'Seuraava ottelu'), h('small', {}, round.name), h('b', {}, `${teamName(s, game.a)} - ${teamName(s, game.b)}`),
-      h('small', {}, `${game.a === 0 ? 'Kotiottelu' : 'Vierasottelu'}. Vastustajan taso ${starsOf(store.rivals[s.teams[opponentOf(game)]])}${f.division === undefined ? `, ${DIVISIONS[RIVALS[s.teams[opponentOf(game)]].division].name}` : ''}`), h('small', {}, `Oma taso vireen kanssa ${starText(teamStars(matchSkills(s.squad).slice(0, PLACES.length)))}`), kind === 'cup' && h('small', { class: 'then' }, afterThis(s)))
+      h('small', {}, `${game.a === 0 ? 'Kotiottelu' : 'Vierasottelu'}. Vastustajan taso ${starsOf(store.rivals[s.teams[opponentOf(game)]])}${f.division === undefined ? `, ${DIVISIONS[RIVALS[s.teams[opponentOf(game)]].division].name}` : ''}`), h('small', {}, `Oma taso vireen kanssa ${starText(teamStars(fieldSkills(s.squad)))}`), kind === 'cup' && h('small', { class: 'then' }, afterThis(s)))
       : h('div', { class: 'next' }, kind !== 'cup' && trophy(f.id, 4), h('small', {}, TROPHIES[f.id].name), h('small', {}, done && s.winner === 0 ? 'Voitit mestaruuden!' : 'Mestari'), h('b', {}, done ? teamName(s, s.winner!) : ''), seasonEnd(s) !== '' && h('small', { class: 'tag' }, seasonEnd(s)), bestScorer(s));
     const views = choice('Näytä', [{ value: 'games' as const, name: 'Ottelut' }, { value: 'points' as const, name: 'Pistepörssi' }, { value: 'team' as const, name: 'Oma joukkue' }], board, (v) => { board = v; moving = -1; });
     const how = (g: Fixture) => (g.pens ? ' rangaistuslaukauksilla' : g.extra ? ' jatkoajalla' : '');
@@ -486,10 +500,10 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
       done && s.winner === 0 && button('Pokaalijuhlat', () => play({ kind, party: true })),
       done && career ? button('Seuraava kausi', () => {
         const n = nextSeason(career, s, store.minutes, seed()); store.career = n.career; store.seasons.career = n.season; commit(); go('career');
-        if (n.raised) { news = `Joukkue vahvistui sarjanousun myötä: taso ${one(n.raised[0])} → ${one(n.raised[1])} tähteä.`; render(true); }
+        if (n.raised) { news = `Joukkue vahvistui kauden alla, jottei se aloita sarjan heikoimpana: taso ${one(n.raised[0])} → ${one(n.raised[1])} tähteä.`; render(true); }
       }, 'go') : done ? button(kind === 'cup' ? 'Uusi turnaus' : 'Uusi sarja', () => { picking = true; render(false); }, 'go') : button('Pelaa ottelu', () => play({ kind }), 'go'));
     const marks = s.rounds.some((r) => r.games.some((q) => q.extra || q.sim)) && h('p', {}, 'ja = jatkoajalla, rl = rangaistuslaukauksilla, sim = simuloitu.');
-    const head = h('div', { class: 'cuptop' }, h('div', {}, h('h2', {}, career ? `Ura, ${career.past.length + 1}. kausi: ${f.name}` : f.name), h('p', {}, `${f.info}. ${LEVELS[s.level].name}, erä ${s.minutes} min.${s.foes ? ` Vastustajat noin ${starText(s.foes)}.` : ''} ${f.division === undefined ? '' : whistleText(f)}`), news !== '' && h('p', { class: 'news', role: 'status' }, news), grew(s) !== '' && h('p', { class: 'grew' }, grew(s)), kind === 'cup' && views), next);
+    const head = h('div', { class: 'cuptop' }, h('div', {}, h('h2', {}, career ? `Ura, ${career.past.length + 1}. kausi: ${f.name}` : f.name), h('p', {}, `${f.info}. ${LEVELS[s.level].name}, erä ${s.minutes} min.${s.foes ? ` Vastustajat noin ${starText(s.foes)}.` : ''} ${callsText(s)}`), news !== '' && h('p', { class: 'news', role: 'status' }, news), grew(s) !== '' && h('p', { class: 'grew' }, grew(s)), !done && hurtText(s) !== '' && h('p', { class: 'warn' }, hurtText(s)), kind === 'cup' && views), next);
     // Valikot ylhäällä, alla turnauksen kaavio tai sarjan tilanne
     if (kind === 'cup') return [head, foot, ...(board === 'team' ? squadView(s) : board === 'points' ? pointsView(s) : [h('p', { class: 'legend' }, !done && h('span', {}, h('i', {}), 'Seuraava ottelu'), h('span', {}, h('i', { class: 'way' }), 'Kuljettu reitti'), !done && h('span', {}, h('i', { class: 'far' }), 'Reitti, jos voitot jatkuvat')), bracketView(s), marks])];
     return [head, foot, career && done && movesView(s), career && done && minutesRow(), tabs(career ? 'Uran tiedot' : 'Sarjan tiedot', [{ value: 'state' as const, name: 'Sarjatilanne' }, { value: 'mine' as const, name: 'Oma pistepörssi' }, { value: 'games' as const, name: 'Ottelulista' }, { value: 'team' as const, name: 'Joukkue ja vire' }, ...(career ? [{ value: 'others' as const, name: 'Muut sarjat' }, { value: 'past' as const, name: 'Historia' }] : [])], league, (v) => { league = v; moving = -1; render(true); }),
@@ -499,15 +513,23 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
   const seasonCards = (s: Season): Card[] => [...store.roster, ...store.subs].map((c, i) => ({ ...c, skill: s.squad.skill[i] }));
   /** Viime ottelun pysyvät muutokset. */
   function grew(s: Season): string {
-    const all = [...store.roster, ...store.subs], list = s.squad.changes.map((c) => `${all[c.slot].name} ${(c.slot === KEEPER_CARD ? KEEPER_SKILLS : SKILLS)[c.skill].name.toLowerCase()} ${c.up ? '+½' : '-½'}`);
+    const all = [...store.roster, ...store.subs], list = s.squad.changes.map((c) => `${all[c.slot].name} ${(c.slot === KEEPER_CARD ? KEEPER_SKILLS : SKILLS)[c.skill].name.toLowerCase()} ${c.up ? '+0,5' : '-0,5'}`);
     return list.length ? `Kehitys viime ottelussa: ${list.join(', ')}.` : '';
   }
+  /** Loukkaantuneet, heidän tuuraajansa ja juuri parantuneet seuraavassa ottelussa. */
+  function hurtText(s: Season): string {
+    const q = s.squad, all = [...store.roster, ...store.subs], field = fielded(q), out = q.out.flatMap((n, i) => (n ? [`${all[i].name} (${n} ${n === 1 ? 'ottelu' : 'ottelua'}${field[i] !== undefined && field[i] !== i ? `, tilalla ${all[field[i]].name}` : ''})`] : [])), weak = q.weak.flatMap((w, i) => (w ? [all[i].name] : []));
+    return [out.length ? `Loukkaantuneena: ${out.join(', ')}.` : '', weak.length ? `Toipuu vielä ja on tähden heikompi seuraavassa ottelussa: ${weak.join(', ')}.` : ''].filter((t) => t).join(' ');
+  }
+  /** Pelaajan tila kokoonpanossa: loukkaantuminen, tuuraus tai toipuminen ohittaa vireen. */
+  function stateText(q: Squad, i: number): string { return q.out[i] ? `✚ ${q.out[i]} ott` : q.weak[i] ? '✚ -1' : i >= PLACES.length && fielded(q).includes(i) ? 'pelaa' : ''; }
   const formText = (q: Squad, i: number) => ({ '1': '▲▲', '0.5': '▲', '-0.5': '▼' })[String(q.form[i])] ?? '';
   function squadView(s: Season): Child[] {
     const all = seasonCards(s);
     return [
-      h('p', {}, `${s === store.seasons.career ? `Joukkueen taso on ${one(squadLevel(s.squad.skill))} tähteä. Kehitys säilyy uran kaudesta toiseen.` : 'Tähdet, vire ja kehitys koskevat vain tätä turnausta tai sarjaa.'} Vire: ▲▲ loistava (+1 tähti), ▲ hyvä (+½), ▼ heikko (-½) vain seuraavassa ottelussa. Luku kertoo muutoksen kauden alusta.`),
-      lineup(all, swapOwn, (i) => { const d = gained(s.squad, i), form = formText(s.squad, i); return h('em', { class: d < -0.04 ? 'less' : '' }, `${form}${form && Math.abs(d) >= 0.04 ? ' ' : ''}${Math.abs(d) >= 0.04 ? `${d > 0 ? '+' : '-'}${Math.abs(d).toFixed(1).replace('.', ',')}` : ''}`); }), swapHint(),
+      h('p', {}, `${s === store.seasons.career ? `Joukkueen taso on ${one(squadLevel(s.squad.skill))} tähteä. Kehitys säilyy uran kaudesta toiseen.` : `Tähdet, vire ja kehitys koskevat vain tätä ${s === store.seasons.league ? 'sarjaa' : 'turnausta'}.`} Vire: ▲▲ loistava (+1 tähti), ▲ hyvä (+0,5), ▼ heikko (-0,5) vain seuraavassa ottelussa. Luku kertoo muutoksen kauden alusta.`),
+      h('p', {}, 'Loukkaantuminen (✚) kestää 1-5 ottelua, ja varapelaaja nousee tilalle itsestään. Parantunut pelaaja on yhden ottelun ajan tähden heikompi (✚ -1).'),
+      lineup(all, swapOwn, (i) => { const d = gained(s.squad, i), state = stateText(s.squad, i), form = [state, formText(s.squad, i)].filter((t) => t).join(' '); return h('em', { class: d < -0.04 || state.startsWith('✚') ? 'less' : '' }, `${form}${form && Math.abs(d) >= 0.04 ? ' ' : ''}${Math.abs(d) >= 0.04 ? `${d > 0 ? '+' : '-'}${Math.abs(d).toFixed(1).replace('.', ',')}` : ''}`); }), swapHint(),
       h('p', {}, legend), cardList(all, store.kit, false),
     ];
   }
@@ -644,7 +666,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
       .map(([name, slots]) => h('section', {}, h('h3', {}, name), ...slots.map(man))));
   }
   const swapOwn = (a: number, b: number) => { if (swapCards(store.roster, store.subs, a, b)) { for (const c of allCups(store)) swapScorers(c, a, b); swapScorers(store.seasons.league, a, b); swapScorers(store.seasons.career, a, b); commit(); } };
-  const swapHint = () => h('p', { role: 'status' }, moving < 0 ? 'Vaihda paikkoja valitsemalla kaksi pelaajaa peräkkäin. Varapelaajat pelaavat vain, jos vaihdat heidät kentälliseen.' : 'Valitse, kenen kanssa pelaaja vaihtaa paikkaa. Sama pelaaja uudelleen peruu.');
+  const swapHint = () => h('p', { role: 'status' }, moving < 0 ? 'Vaihda paikkoja valitsemalla kaksi pelaajaa peräkkäin. Varapelaajat pelaavat, jos vaihdat heidät kentälliseen tai joku loukkaantuu turnauksessa'.concat(LEAGUE ? ', sarjassa' : '', ' tai uralla.') : 'Valitse, kenen kanssa pelaaja vaihtaa paikkaa. Sama pelaaja uudelleen peruu.');
   const UGLY = 'Tämä nimi ei käy, koska siinä on ruma sana. Keksi toinen nimi.';
   /** Ensimmäinen käynnistys: joukkueen nimi, peliasu ja arvotut pelaajat. Tallentuu vasta aloitusnapista. */
   let draft: { name: string; ugly: boolean; look: number; looks: typeof PRESETS; roster: Card[]; subs: Card[] } | null = null;
@@ -711,7 +733,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
       hasWidth(kit.pattern) && choice('Raidat', [{ value: false, name: 'Kapeat' }, { value: true, name: 'Leveät' }], kit.wide, (v) => { kit.wide = v; }),
       part('Paita', 'jersey'), part(kit.pattern === 'plain' ? 'Hihansuut' : 'Kuvion väri', 'second'), part('Hihat', 'sleeves'), part('Housut', 'shorts'), part('Sukat', 'socks')]),
       players && h('p', {}, `Nimeä ja numeroa voi muokata. ${legend}`),
-      players && h('p', {}, `Joukkueen perustaso: ${starsOf(store.roster)}. ${skillLegend} Uusi turnaus ja sarja alkavat perustasolta, ja pelaajat kehittyvät niiden aikana. Uralla on oma tasonsa.`),
+      players && h('p', {}, `Joukkueen perustaso: ${starsOf(store.roster)}. ${skillLegend} ${LEAGUE ? 'Uusi turnaus ja sarja alkavat perustasolta, ja pelaajat kehittyvät niiden aikana.' : 'Uusi turnaus alkaa perustasolta, ja pelaajat kehittyvät sen aikana.'} Uralla on oma tasonsa.`),
       players && lineup([...store.roster, ...store.subs], swapOwn), players && swapHint(),
       players && cardList([...store.roster, ...store.subs], kit, true),
       h('div', { class: 'foot' }, back(),
@@ -722,19 +744,25 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
 
   // ---------- Piirto ja ohjaus ----------
   const items = () => Array.from(root.querySelectorAll<HTMLElement>('button:enabled,select,input'));
-  /** Näkymä vierii ruudun keskellä. Takaisin- ja aloitusnapit ovat aina samassa paikassa ruudun alareunassa. */
+  /** Näkymä vierii ruudun keskellä. Takaisin- ja aloitusnapit ovat aina samassa paikassa valikon oikealla puolella, kapeassa ikkunassa sen yläpuolella. */
   let pane = h('div', { class: 'pane' });
   function render(keep: boolean) {
-    const at = keep ? items().indexOf(document.activeElement as HTMLElement) : -1, top = keep ? pane.scrollTop : 0;
+    // Kohdistus säilyy samassa kohdassa. Yläpuolen nappien määrä voi muuttua, joten näkymän napit lasketaan erikseen
+    const had = document.activeElement as HTMLElement, docked = !!had?.closest('.dock'), group = () => items().filter((q) => !!q.closest('.dock') === docked);
+    const at = keep ? group().indexOf(had) : -1, top = keep ? pane.scrollTop : 0;
     if (!keep) dropping = null;
     const parts = views[screen](), foot = parts.find((c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains('foot'));
     if (foot && home === 'main' && target() !== 'main') foot.querySelector('.back')?.after(button('Päävalikko', () => go('main'), 'back'));
+    if (foot) { // Takaisin ylimpänä, sen alla eteenpäin vievä ja sitten muut. Puuttuvan paikka jää tyhjäksi, jotta toinen ei siirry
+      const all = Array.from(foot.children), first = foot.querySelector('.back'), go = foot.querySelector('.go'), gap = (cls: string) => h('span', { class: `gap ${cls}` });
+      foot.replaceChildren(first ?? gap('one'), go ?? gap('two'), ...all.filter((c) => c !== first && c !== go));
+    }
     pane = h('div', { class: 'pane' }, h('div', { class: `panel ${screen}` }, ...parts.filter((c) => c !== foot)));
-    root.replaceChildren(pane, ...(foot ? [h('div', { class: 'dock' }, foot)] : []));
+    root.replaceChildren(...(foot ? [h('div', { class: 'dock' }, foot)] : []), pane);
     pane.scrollTop = top;
     const tree = root.querySelector('.bracket'), now = tree?.querySelector('[aria-current]'); // kapealla ruudulla oma ottelu näkyviin
     if (tree && now) tree.scrollLeft += now.getBoundingClientRect().right - tree.getBoundingClientRect().right + 24;
-    (at >= 0 ? items()[at] : (root.querySelector('.cuptop,.cuplist') && root.querySelector<HTMLElement>('.cuplist .play,.dock .go')) || (root.querySelector<HTMLElement>('.tabs [aria-pressed=true]') ?? root.querySelector<HTMLElement>('.go:enabled') ?? items()[0]))?.focus({ preventScroll: true });
+    ((at >= 0 && group()[at]) || root.querySelector<HTMLElement>('.cuplist .play') || (root.querySelector('.cuptop,.cuplist') && root.querySelector<HTMLElement>('.dock .go')) || (root.querySelector<HTMLElement>('.tabs [aria-pressed=true]') ?? root.querySelector<HTMLElement>('.go:enabled') ?? items().find((q) => pane.contains(q)) ?? items()[0]))?.focus({ preventScroll: true });
   }
   addEventListener('keydown', (e) => {
     if (root.hidden) return;
@@ -754,22 +782,37 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
     if (e.key === 'Escape' && screen !== home && !typing) { e.preventDefault(); e.stopImmediatePropagation(); goBack(); return; }
     const el = document.activeElement as HTMLElement, text = el instanceof HTMLInputElement || el instanceof HTMLSelectElement;
     const by = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
-    if (!by || (text && !(el instanceof HTMLInputElement && e.key.match(/Up|Down/)))) return;
+    if (!by || (text && !(e.key.match(/Up|Down/) && (el instanceof HTMLInputElement || closed(el))))) return;
     e.preventDefault();
     move(e.key, by);
   });
+  // Rulla vierittää valikkoa myös sen vieressä
+  root.addEventListener('wheel', (e) => { if (!pane.contains(e.target as Node)) pane.scrollTop += e.deltaY; }, { passive: true });
+  let left: HTMLElement | null = null; // näkymän viimeksi valittu nappi, johon vieressä olevista napeista palataan
+  /** Kiinni oleva lista: ylös ja alas siirtyvät ohi, sivunuolet vaihtavat valintaa. Avattua listaa nuolet selaavat, samoin selaimessa, joka ei kerro tilaa. */
+  const closed = (el: HTMLElement) => { try { return !el.matches(':open'); } catch { return false; } };
   /** Kohdistus seuraavaan nappiin tai riviin. */
   function move(key: string, by: number) {
     const list = items();
     let i = list.indexOf(document.activeElement as HTMLElement);
     if (i < 0 && by < 0) i = 0;
-    const row = (n: number) => list[n]?.closest('.opts,.tabs,.foot') ?? list[n], was = list[i];
+    const row = (n: number) => list[n]?.closest('.opts,.tabs') ?? list[n], was = list[i], dock = root.querySelector<HTMLElement>('.dock');
+    if (was && !was.closest('.dock')) left = was;
+    // Napit ovat valikon oikealla puolella: rivin lopusta oikealle niihin ja vasemmalle takaisin
+    if (was && dock && dock.getBoundingClientRect().left >= pane.getBoundingClientRect().right - 2) {
+      const box = was.getBoundingClientRect(), near = list[i + 1]?.getBoundingClientRect(), beside = near && near.left > box.left && near.top < box.bottom && near.bottom > box.top;
+      if (was.closest('.dock')) {
+        if (key === 'ArrowRight') return;
+        if (key === 'ArrowLeft') { (left && pane.contains(left) ? left : list.find((q) => pane.contains(q)))?.focus(); return; }
+      } else if (key === 'ArrowRight' && !beside) { (dock.querySelector<HTMLElement>('.go:enabled') ?? dock.querySelector<HTMLElement>('button:enabled'))?.focus(); return; }
+    }
     if (key === 'ArrowDown' || key === 'ArrowUp') { const from = row(i); do i += by; while (list[i] && row(i) === from); } // seuraava rivi
     else i += by;
-    // Pitkä teksti tai taulukko luetaan ensin loppuun: alareunan napeille siirrytään vasta, kun näkymä on vieritetty
-    const docked = (el?: HTMLElement) => !!el?.closest('.dock'), next = list[i];
-    if (key === 'ArrowDown' && !docked(was) && docked(next) && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 2) { pane.scrollTop += 150; return; }
-    if (key === 'ArrowUp' && docked(was) && next && pane.scrollTop > 0 && next.getBoundingClientRect().bottom < 0) { pane.scrollTop -= 150; return; }
+    // Pitkä teksti tai taulukko ilman nappeja: nuolet vierittävät näkymää, ennen kuin kohdistus siirtyy sen ohi
+    const above = !!was?.closest('.dock') || (!!was && was.getBoundingClientRect().bottom < pane.getBoundingClientRect().top);
+    if (key === 'ArrowDown' && !list[i] && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 2) { pane.scrollTop += 150; return; }
+    if (key === 'ArrowUp' && above && !(was?.closest('.dock') && list[i]) && pane.scrollTop > 0) { pane.scrollTop -= 150; return; }
+    if (key === 'ArrowUp' && list[i]?.closest('.dock') && !was?.closest('.dock')) pane.scrollTop = 0;
     list[(i + list.length) % list.length]?.focus();
   }
 
@@ -831,7 +874,7 @@ export function createMenu({ store, save, apply, play, resume, shownNow, pad, pa
     /** Odottaa uutta näppäintä: Esc peruu sen. */
     get isBinding() { return waiting !== null; },
     close() { root.hidden = true; waiting = null; asking = null; document.body.classList.remove('menu', 'pausing'); },
-    seasonEnd,
+    seasonEnd, hurtText,
     get isOpen() { return !root.hidden; },
   };
 }

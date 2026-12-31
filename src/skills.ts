@@ -27,8 +27,9 @@ export const playerStars = (skill: number[]) => half(mean(skill));
 /** Joukkueen taso tarkkana ja tähtinä: pelaajien keskiarvo. */
 export const teamLevel = (skills: number[][]) => mean(skills.map(mean));
 export const teamStars = (skills: number[][]) => half(teamLevel(skills));
-export const starText = (n: number) => '★'.repeat(Math.floor(n)) + (n % 1 ? '½' : '');
-export const skillText = (n: number) => `${Math.floor(n)}${n % 1 ? '½' : ''}`;
+/** Tähdet merkkeinä. ⯪ on puoliksi täynnä oleva tähti, ja molemmat piirtää pelin oma fontti (tools/stars.py). */
+export const starText = (n: number) => '★'.repeat(Math.floor(n)) + (n % 1 ? '⯪' : '');
+export const skillText = (n: number) => String(n).replace('.', ',');
 
 /** Pelaajatyypit: poikkeamat pelaajan omasta tasosta, summa aina 0. */
 const TYPES = {
@@ -69,18 +70,26 @@ export function drawSkills(target: number, best: [number, number], random: () =>
   });
   return team;
 }
-/** Oma joukkue alkaa kolmesta tähdestä: 3,0-3,2. */
-export function drawOwnSkills(random: () => number = Math.random): number[][] {
-  const ahead = [0, 1, 2, 6, 7, 8], a = Math.floor(random() * 6), b = (a + 1 + Math.floor(random() * 5)) % 6;
-  return drawSkills(3.03 + random() * 0.14, [ahead[a], ahead[b]], random);
+/** Pelaaja, jonka ominaisuuksien keskiarvo on täsmälleen level. */
+function drawExact(level: number, type: number[], random: () => number): number[] {
+  const s = type.map((d) => half(level + d + (random() - 0.5) * 0.5));
+  for (let k = 0; k < 500; k++) {
+    const off = level * s.length - s.reduce((t, v) => t + v, 0);
+    if (Math.abs(off) < 0.25) break;
+    const i = Math.min(s.length - 1, Math.floor(random() * s.length)); s[i] = half(s[i] + Math.sign(off) * 0.5);
+  }
+  return s;
 }
-/** Oman joukkueen kaksi varapelaajaa: hyökkääjä ja puolustaja, hieman kokoonpanoa heikompia mutta omilla vahvuuksillaan. */
-export function drawSubSkills(random: () => number = Math.random): number[][] {
-  return [[...WING, TYPES.maker], BACK].map((types) => {
-    const at = 2.5 + random() * 0.5, type = types[Math.min(types.length - 1, Math.floor(random() * types.length))];
-    return type.map((d) => half(at + d + (random() - 0.5) * 0.5));
-  });
+const oneOf = <T>(list: T[], random: () => number) => list[Math.min(list.length - 1, Math.floor(random() * list.length))];
+/** Oman joukkueen alku: ykköskentässä yksi neljän tähden hyökkääjä ja puolustaja. Muista kolme tai neljä on 3,5 tähden pelaajia, yhtä moni 2,5 tähden ja loput kolmen, joten keskiarvo on aina 3,18 ja varapelaajien kanssa tasan 3. forward ja back = neljän tähden pelaajien paikat, muuten arvotaan. */
+export function drawOwnSkills(random: () => number = Math.random, forward?: number, back?: number): number[][] {
+  const drawn = [oneOf([0, 1, 2], random), oneOf([3, 4], random)], stars = [forward ?? drawn[0], back ?? drawn[1]], pairs = oneOf([3, 4], random);
+  const levels: number[] = Array.from({ length: 9 }, (_, i) => (i < pairs ? 3.5 : i < pairs * 2 ? 2.5 : 3));
+  for (let i = 8; i > 0; i--) { const j = Math.min(i, Math.floor(random() * (i + 1))); [levels[i], levels[j]] = [levels[j], levels[i]]; }
+  return Array.from({ length: 11 }, (_, i) => drawExact(stars.includes(i) ? 4 : levels.pop()!, oneOf(i === KEEPER ? KEEPERS : [1, 7].includes(i) ? CENTRE : [3, 4, 9, 10].includes(i) ? BACK : WING, random), random));
 }
+/** Oman joukkueen kaksi varapelaajaa: hyökkääjä ja puolustaja, kumpikin kaksi tähteä. */
+export const drawSubSkills = (random: () => number = Math.random): number[][] => [[...WING, TYPES.maker], BACK].map((types) => drawExact(2, oneOf(types, random), random));
 /** Vastustajan tähdet joukkueen vahvuudesta: 0,2 on puolitoista ja 0,85 neljä ja puoli tähteä. */
 export const levelFor = (rating: number) => Math.max(1, Math.min(5, 1.5 + ((rating - 0.2) / 0.65) * 3));
 /** Sama toisin päin: joukkueen vahvuus tähdistä. */

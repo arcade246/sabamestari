@@ -1,6 +1,7 @@
 // Turnaukset ja sarjat: otteluohjelma, muiden ottelujen tulokset, taulukot ja jatkopelit. Ei tunne käyttöliittymää.
+import type { Strict } from './store.ts';
 import { LEVELS, emptyStat, type Level, type Stat } from './sim.ts';
-import { cleanSquad, develop, matchSkills, newSquad, swapSquad, type Squad } from './growth.ts';
+import { INJURIES, cleanSquad, develop, fieldSkills, fielded, heal, newSquad, swapSquad, type Squad } from './growth.ts';
 import { diceOf, levelFor, ratingFor, teamLevel } from './skills.ts';
 import { SUBS, bestOf } from './players.ts';
 import { RIVALS, clubsIn } from './teams.ts';
@@ -35,6 +36,7 @@ export type Season = {
   format: string; level: Level; minutes: number; seed: number; teams: number[]; groups: number[][];
   rounds: Round[]; round: number; winner: number | null;
   squad: Squad; // oman joukkueen tähdet, vire ja kehitys tämän turnauksen tai sarjan ajan
+  calls?: { foul: Strict; strict: Strict }; // alussa valitut rikkeet ja jäähyt, puuttuu kun sarjataso määrää ne
   foes?: number; // turnauksen vastustajien valittu tähtitaso, puuttuu kun taso vaihtelee
   scorers: Tally[][]; since: number; // pistepörssi joukkueittain ja kierros, josta alkaen se on laskettu
 };
@@ -79,7 +81,7 @@ function roundRobin(ids: number[], legs: number): Fixture[][] {
 const ENTRANTS = RIVALS.map((_, i) => i).filter((i) => RIVALS[i].division < 3);
 
 /** Vastustajien tähtitason vaihtoehdot turnaukseen, 0 = vaihteleva. */
-export const FOE_STARS = [0, 2, 3, 4];
+export const FOE_STARS = [0, 2, 2.5, 3, 3.5, 4];
 /** Turnaus: vastustajiksi arvotaan valittua tähtitasoa lähimpänä olevia joukkueita. */
 export function createCup(formatId: string, level: Level, minutes: number, seed: number, skills: number[][], stars: number): Season {
   if (!stars) return createSeason(formatId, level, minutes, seed, skills);
@@ -113,7 +115,7 @@ function knockout(ids: number[]): Round {
 }
 
 /** Oman joukkueen taso seuraavassa ottelussa: kokoonpanon tähdet ja vire. */
-export const ownLevel = (s: Season) => teamLevel(matchSkills(s.squad).slice(0, 11));
+export const ownLevel = (s: Season) => teamLevel(fieldSkills(s.squad));
 const rating = (s: Season, team: number) => (s.teams[team] < 0 ? ratingFor(ownLevel(s)) : RIVALS[s.teams[team]].rating);
 function goals(s: Season, mean: number): number { // Poisson-jakauma
   const l = Math.exp(-mean); let k = 0, p = rnd(s);
@@ -142,11 +144,11 @@ export function swapScorers(s: Season | null, a: number, b: number) { if (s) { c
 /** Sarjassa pörssiin lasketaan runkosarja, turnauksessa kaikki ottelut. */
 const counts = (s: Season, r: Round) => formatOf(s).kind === 'cup' || !r.knockout;
 const FORWARDS = [0, 1, 2, 6, 7, 8];
-/** Joukkueen kaksi tähteä. Vastustajilla aina samat, omassa joukkueessa pörssin kaksi parasta. */
+/** Joukkueen kahden tähden paikat. Vastustajilla aina samat, omassa joukkueessa pörssin kaksi parasta. */
 export function starsOf(s: Season, team: number): [number, number] {
   const id = s.teams[team];
   if (id >= 0) return bestOf(id);
-  const best = s.scorers[team].map((t, i) => ({ i, p: t[1] + t[2], g: t[1] })).filter((q) => q.i < PLAYERS && q.i !== KEEPER && q.p > 0).sort((a, b) => b.p - a.p || b.g - a.g).map((q) => q.i);
+  const field = fielded(s.squad), best = field.map((slot) => s.scorers[team][slot]).map((t, i) => ({ i, p: t[1] + t[2], g: t[1] })).filter((q) => q.i < PLAYERS && q.i !== KEEPER && q.p > 0).sort((a, b) => b.p - a.p || b.g - a.g).map((q) => q.i);
   const [a, b] = [...best, ...[1, 0, 2].filter((i) => !best.includes(i))];
   return [a, b];
 }
@@ -169,7 +171,7 @@ function drawLines(s: Season, team: number, count: number): Lines {
 /** Pelissä tehdyt maalit: rangaistuslaukauskilpailun voittomaalilla ei ole tekijää. */
 export const inPlay = (f: Fixture, team: number) => { const [own, foe] = team === f.a ? [f.ga!, f.gb!] : [f.gb!, f.ga!]; return own - (f.pens && own > foe ? 1 : 0); };
 function tally(s: Season, team: number, lines: Lines) {
-  s.scorers[team].slice(0, PLAYERS).forEach((t, i) => { t[0]++; t[1] += lines[i]?.[0] ?? 0; t[2] += lines[i]?.[1] ?? 0; });
+  (team === 0 ? fielded(s.squad).map((slot) => s.scorers[0][slot]) : s.scorers[team]).forEach((t, i) => { t[0]++; t[1] += lines[i]?.[0] ?? 0; t[2] += lines[i]?.[1] ?? 0; });
 }
 export type Scorer = { team: number; slot: number; games: number; goals: number; assists: number; points: number };
 /** Pistepörssi parhaasta alkaen: koko sarja tai yksi joukkue. */
@@ -227,15 +229,17 @@ export function simulateMine(s: Season): Fixture | null {
   return f;
 }
 
-/** Kirjaa oman ottelun ja pelaa muut kierroksen ottelut. Jos oma joukkue ei jatka, loput kierrokset ratkeavat heti. lines = pelatun ottelun tekijät ja omien pelaajien tilastot, simuloidussa ne arvotaan. */
-export function recordGame(s: Season, mine: number, theirs: number, extra = false, lines?: { mine: Lines; theirs: Lines; stats?: Stat[] }, pens = false) {
+/** Kirjaa oman ottelun ja pelaa muut kierroksen ottelut. Jos oma joukkue ei jatka, loput kierrokset ratkeavat heti. lines = pelatun ottelun tekijät ja omien pelaajien tilastot, simuloidussa ne arvotaan. hurt = loukkaantuneiden paikat. */
+export function recordGame(s: Season, mine: number, theirs: number, extra = false, lines?: { mine: Lines; theirs: Lines; stats?: Stat[]; hurt?: number[] }, pens = false) {
   const f = myGame(s);
   if (!f) return;
   if (s.rounds[s.round].knockout && mine === theirs) throw new Error('pudotuspeli ei voi päättyä tasan');
   [f.ga, f.gb] = f.a === 0 ? [mine, theirs] : [theirs, mine]; f.extra = extra; if (pens) f.pens = true; else delete f.pens;
-  const own = lines?.mine ?? drawLines(s, 0, inPlay(f, 0));
+  const own = lines?.mine ?? drawLines(s, 0, inPlay(f, 0)), field = fielded(s.squad);
   develop(s.squad, { stats: lines?.stats ?? own.map(([goals, assists]) => ({ ...emptyStat(), goals, assists })), minutes: s.minutes, own: inPlay(f, 0), against: inPlay(f, opponentOf(f)), foe: levelFor(rating(s, opponentOf(f))), sim: !lines?.stats }, formatOf(s).kind, () => rnd(s));
   if (counts(s, s.rounds[s.round])) { tally(s, 0, own); tally(s, opponentOf(f), lines?.theirs ?? drawLines(s, opponentOf(f), inPlay(f, opponentOf(f)))); }
+  const skaters = field.map((_, i) => i).filter((i) => i !== KEEPER);
+  heal(s.squad, field, lines ? lines.hurt ?? [] : rnd(s) < INJURIES.sim ? [skaters[Math.floor(rnd(s) * skaters.length)]] : [], () => rnd(s));
   do {
     const r = s.rounds[s.round];
     for (const g of r.games) if (g.ga === null) {

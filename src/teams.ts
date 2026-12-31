@@ -57,7 +57,7 @@ export function drawLooks(random: () => number = Math.random): typeof PRESETS {
 }
 
 /** Sarjatasot ylimmästä alkaen. stars = joukkueiden tähtien keskiarvo. Alimmassa on yksi paikka vapaana omalle joukkueelle. */
-export const DIVISIONS = [{ name: 'Liiga', stars: 4 }, { name: '1. divisioona', stars: 3 }, { name: '2. divisioona', stars: 2 }, { name: '3. divisioona', stars: 1.5 }];
+export const DIVISIONS = [{ name: 'Liiga', stars: 4 }, { name: '1. divisioona', stars: 3 }, { name: '2. divisioona', stars: 2.5 }, { name: '3. divisioona', stars: 1.5 }];
 
 /** Keksityt vastustajat. Hallit ovat vakioita: yksi oranssi, yksi violetti, muutama harmaa ja loput sinisiä. */
 export const RIVALS: Club[] = [
@@ -71,11 +71,11 @@ export const RIVALS: Club[] = [
   { name: 'Kivikosken Kiri', division: 1, rating: 0.5, floor: 2, style: { attack: 'direct', defence: '212' }, kit: kit('band', true, 0xf5d23c, 0x2f7fe0, 0xf5d23c, 0x2f7fe0, 0xf5d23c) },
   { name: 'Lahdenpohjan Lokit', division: 1, rating: 0.48, floor: 0, style: { attack: 'wide', defence: '221' }, kit: kit('stripes', true, 0xffffff, 0x2f7fe0, 0xffffff, 0x2f7fe0, 0xffffff) },
   { name: 'Myllymäen Myrsky', division: 1, rating: 0.45, floor: 0, style: { attack: 'overload', defence: '122' }, kit: kit('plain', true, 0x6b46b0, 0xf5d23c, 0xf5d23c, 0x6b46b0, 0xf5d23c) },
-  { name: 'Puistolinnan Puhti', division: 2, rating: 0.4, floor: 4, style: { attack: 'rotate', defence: '122' }, kit: kit('quarters', true, 0xe86aa6, 0xffffff, 0xe86aa6, 0x20242e, 0xe86aa6) },
-  { name: 'Saunasaaren Seitti', division: 2, rating: 0.35, floor: 0, style: { attack: 'wide', defence: '122' }, kit: kit('stripes', false, 0x8c1f3a, 0x20242e, 0x8c1f3a, 0x20242e, 0x8c1f3a) },
-  { name: 'Orapihlan Oravat', division: 2, rating: 0.3, floor: 0, style: { attack: 'rotate', defence: '212' }, kit: kit('plain', true, 0xf07a28, 0xffffff, 0xffffff, 0xffffff, 0xf07a28) },
-  { name: 'Niittykulman Nopsa', division: 2, rating: 0.25, floor: 0, style: { attack: 'direct', defence: '122' }, kit: kit('sash', false, 0x9ad14b, 0x20356e, 0x9ad14b, 0x20356e, 0x9ad14b) },
-  { name: 'Hiekkaharjun Hurjat', division: 2, rating: 0.2, floor: 2, style: { attack: 'overload', defence: '221' }, kit: kit('quarters', true, 0xf5d23c, 0x8c1f3a, 0x8c1f3a, 0x8c1f3a, 0xf5d23c) },
+  { name: 'Puistolinnan Puhti', division: 2, rating: 0.451, floor: 4, style: { attack: 'rotate', defence: '122' }, kit: kit('quarters', true, 0xe86aa6, 0xffffff, 0xe86aa6, 0x20242e, 0xe86aa6) },
+  { name: 'Saunasaaren Seitti', division: 2, rating: 0.429, floor: 0, style: { attack: 'wide', defence: '122' }, kit: kit('stripes', false, 0x8c1f3a, 0x20242e, 0x8c1f3a, 0x20242e, 0x8c1f3a) },
+  { name: 'Orapihlan Oravat', division: 2, rating: 0.406, floor: 0, style: { attack: 'rotate', defence: '212' }, kit: kit('plain', true, 0xf07a28, 0xffffff, 0xffffff, 0xffffff, 0xf07a28) },
+  { name: 'Niittykulman Nopsa', division: 2, rating: 0.384, floor: 0, style: { attack: 'direct', defence: '122' }, kit: kit('sash', false, 0x9ad14b, 0x20356e, 0x9ad14b, 0x20356e, 0x9ad14b) },
+  { name: 'Hiekkaharjun Hurjat', division: 2, rating: 0.361, floor: 2, style: { attack: 'overload', defence: '221' }, kit: kit('quarters', true, 0xf5d23c, 0x8c1f3a, 0x8c1f3a, 0x8c1f3a, 0xf5d23c) },
   // Myöhemmin lisätyt joukkueet: järjestystä ei saa muuttaa, koska tallennukset viittaavat indekseihin
   { name: 'Koskenrannan Kotkat', division: 0, rating: 0.82, floor: 0, style: { attack: 'wide', defence: '221' }, kit: kit('band', true, 0x20356e, 0xf5d23c, 0x20356e, 0xf5d23c, 0x20356e) },
   { name: 'Jääsalmen Jyry', division: 0, rating: 0.77, floor: 2, style: { attack: 'overload', defence: '122' }, kit: kit('hoops', true, 0x3fc0c8, 0x20356e, 0x20356e, 0x20356e, 0x3fc0c8) },
@@ -87,11 +87,11 @@ export const RIVALS: Club[] = [
   { name: 'Vaskilahden Viima', division: 1, rating: 0.54, floor: 0, style: { attack: 'wide', defence: '212' }, kit: kit('halves', true, 0x1f5a4a, 0xf07a28, 0x1f5a4a, 0x1f5a4a, 0xf07a28) },
   { name: 'Ruskovaaran Raketti', division: 1, rating: 0.505, floor: 0, style: { attack: 'overload', defence: '221' }, kit: kit('sash', true, 0x8c1f3a, 0xf5d23c, 0x8c1f3a, 0xf5d23c, 0x8c1f3a) },
   { name: 'Aaltorannan Ahmat', division: 1, rating: 0.46, floor: 0, style: { attack: 'rotate', defence: '212' }, kit: kit('quarters', true, 0x2f7fe0, 0x20242e, 0x2f7fe0, 0x20242e, 0x2f7fe0) },
-  { name: 'Petäjäkosken Paukku', division: 2, rating: 0.41, floor: 0, style: { attack: 'direct', defence: '122' }, kit: kit('stripes', false, 0x2c8a57, 0xf5d23c, 0x2c8a57, 0x20242e, 0xf5d23c) },
-  { name: 'Kanervamäen Ketut', division: 2, rating: 0.36, floor: 0, style: { attack: 'wide', defence: '221' }, kit: kit('band', true, 0xf07a28, 0x20242e, 0xf07a28, 0x20242e, 0xf07a28) },
-  { name: 'Ilveslammen Ilo', division: 2, rating: 0.32, floor: 2, style: { attack: 'overload', defence: '212' }, kit: kit('hoops', false, 0xe86aa6, 0x6b46b0, 0xe86aa6, 0x6b46b0, 0xe86aa6) },
-  { name: 'Tuulimyllyn Tuisku', division: 2, rating: 0.28, floor: 0, style: { attack: 'rotate', defence: '221' }, kit: kit('sash', false, 0xffffff, 0x3fc0c8, 0xffffff, 0x3fc0c8, 0xffffff) },
-  { name: 'Jokisuun Jermut', division: 2, rating: 0.22, floor: 0, style: { attack: 'direct', defence: '212' }, kit: kit('plain', true, 0x1f5a4a, 0xffffff, 0x1f5a4a, 0x7a4a2a, 0x1f5a4a) },
+  { name: 'Petäjäkosken Paukku', division: 2, rating: 0.456, floor: 0, style: { attack: 'direct', defence: '122' }, kit: kit('stripes', false, 0x2c8a57, 0xf5d23c, 0x2c8a57, 0x20242e, 0xf5d23c) },
+  { name: 'Kanervamäen Ketut', division: 2, rating: 0.433, floor: 0, style: { attack: 'wide', defence: '221' }, kit: kit('band', true, 0xf07a28, 0x20242e, 0xf07a28, 0x20242e, 0xf07a28) },
+  { name: 'Ilveslammen Ilo', division: 2, rating: 0.415, floor: 2, style: { attack: 'overload', defence: '212' }, kit: kit('hoops', false, 0xe86aa6, 0x6b46b0, 0xe86aa6, 0x6b46b0, 0xe86aa6) },
+  { name: 'Tuulimyllyn Tuisku', division: 2, rating: 0.397, floor: 0, style: { attack: 'rotate', defence: '221' }, kit: kit('sash', false, 0xffffff, 0x3fc0c8, 0xffffff, 0x3fc0c8, 0xffffff) },
+  { name: 'Jokisuun Jermut', division: 2, rating: 0.37, floor: 0, style: { attack: 'direct', defence: '212' }, kit: kit('plain', true, 0x1f5a4a, 0xffffff, 0x1f5a4a, 0x7a4a2a, 0x1f5a4a) },
   { name: 'Peltokylän Pallo', division: 3, rating: 0.265, floor: 0, style: { attack: 'wide', defence: '122' }, kit: kit('stripes', true, 0x9ad14b, 0xffffff, 0x9ad14b, 0x2c8a57, 0x9ad14b) },
   { name: 'Mustikkamäen Muurit', division: 3, rating: 0.245, floor: 0, style: { attack: 'overload', defence: '122' }, kit: kit('plain', true, 0x20356e, 0xe86aa6, 0x6b46b0, 0x20356e, 0x6b46b0) },
   { name: 'Sorapolun Säbä', division: 3, rating: 0.23, floor: 2, style: { attack: 'direct', defence: '221' }, kit: kit('halves', true, 0x9aa3b5, 0xf07a28, 0x9aa3b5, 0x20242e, 0xf07a28) },

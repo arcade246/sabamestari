@@ -59,7 +59,7 @@ test('loukkaantunut jää penkille ja vajaa jono toimii', () => {
 test('hallit: yksi oranssi, yksi violetti, muutama harmaa, loput sinisiä; oman hallin saa valita', () => {
   const count = (name: string) => RIVALS.filter((r) => FLOORS[r.floor].name === name).length;
   assert.deepEqual(['Oranssi', 'Violetti', 'Harmaa', 'Sininen'].map(count), [1, 1, 8, 29]);
-  assert.equal(cleanStore({ floor: 4 }).floor, 4); assert.equal(cleanStore({}).venue, 'any'); assert.equal(cleanStore({ venue: 'away' }).venue, 'away'); assert.equal(cleanStore({ venue: 'x' }).venue, 'any');
+  assert.equal(cleanStore({ floor: 4 }).floor, 4); assert.equal(cleanStore({}).venue, 'home'); assert.equal(cleanStore({ venue: 'away' }).venue, 'away'); assert.equal(cleanStore({ venue: 'x' }).venue, 'home');
 });
 
 for (const flip of [false, true]) test(`hävinneet menevät omalle penkilleen: osa istuu ja osa seisoo${flip ? ' (penkit oikealla)' : ''}`, () => {

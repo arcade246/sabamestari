@@ -107,6 +107,12 @@ export function drawTeam(random: () => number = Math.random): Card[] {
   const skills = [...drawOwnSkills(random), ...drawSubSkills(random)], numbers = [...NUMBERS, ...SUB_NUMBERS];
   return drawNames(random).map((n, i) => ({ ...blank(n, numbers[i]), skill: skills[i] }));
 }
+/** Arvo oman joukkueen tähdet uudelleen nimistä: nimet, numerot ja tilastot säilyvät, samoin neljän tähden pelaajat, jos heitä on. forward = neljän tähden hyökkääjän paikka, jos se on määrätty. */
+export function redraw(roster: Card[], subs: Card[], forward?: number) {
+  const names = roster.map((c) => c.name).join(), top = (from: number, to: number) => { const i = roster.findIndex((c, k) => k >= from && k <= to && c.skill.reduce((a, b) => a + b, 0) === 24); return i < 0 ? undefined : i; };
+  const all = [...drawOwnSkills(diceOf(names), forward ?? top(0, 2), top(3, 4)), ...drawSubSkills(diceOf(`vara${names}`))];
+  [...roster, ...subs].forEach((c, i) => { c.skill = all[i]; });
+}
 /** Varapelaajien tarkistus: puuttuvat arvotaan kokoonpanon nimistä, joten vanha tallennus saa aina samat. Numerot eroavat kokoonpanosta. */
 export function cleanSubs(v: unknown, roster: Card[]): Card[] {
   const saved = Array.isArray(v) ? v : [], dice = diceOf(`vara${roster.map((c) => c.name).join()}`), names = drawNames(dice).filter((n) => !roster.some((c) => c.name === n)), skills = drawSubSkills(dice), used = new Set(roster.map((c) => c.number));

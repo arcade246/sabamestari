@@ -2,8 +2,8 @@
 // lähin ottaa hänen tehtävänsä. Ilman valintaa (plan = null) tätä tiedostoa ei käytetä lainkaan.
 // Koordinaatit ovat joukkueen omia: hyökkäyssuunta on -y, oma maali kohdassa y = +GOAL.line.
 import { GOAL } from './config.ts';
-import { goTo, type Command } from './ai.ts';
-import { DT, MATCH, padOf, random, type Level, type Player, type Team, type World } from './sim.ts';
+import { QUARTER, goTo, type Command } from './ai.ts';
+import { DT, MATCH, levelOf, padOf, random, type Level, type Player, type Team, type World } from './sim.ts';
 import { edge, killWaits, newSpecial, penaltyKill, powerPlay, type SpecialState } from './special.ts';
 import { CORNER, choose, clamp, gap, lane, look, openness, sign, throughNet, updateCorner, type CornerJob, type Spot, type View } from './tactics.ts';
 
@@ -106,6 +106,30 @@ export function around(from: Spot, to: Spot): Spot {
     if (throughNet(a, b, 0.5)) return { x: sign(Math.abs(a.x) > 0.6 ? a.x : b.x) * 2.3, y: s * (Math.abs(a.x) > 1.7 ? b.y : a.y > GOAL.line ? 18.6 : 15) };
   }
   return to;
+}
+
+/** Seuraava askelpiste pelaajalle, joka hakee palloa maalin luota: suoraan tai verkon kulmien kautta lyhintä tietä. */
+export function netRoute(from: Spot, to: Spot): Spot {
+  const s = to.y < 0 ? -1 : 1, hw = GOAL.halfW + 0.47, y0 = GOAL.line - 0.47, y1 = GOAL.line + GOAL.depth + 0.47;
+  const a = { x: from.x, y: from.y * s }, b = { x: to.x, y: to.y * s };
+  // Kohde aivan verkossa kiinni: lähimmälle reunalle, johon mahtuu seisomaan
+  const inX = hw - Math.abs(b.x), inY = Math.min(b.y - y0, y1 - b.y);
+  if (inX > 0 && inY > 0) { if (inX < inY) b.x = sign(b.x) * hw; else b.y = b.y - y0 < y1 - b.y ? y0 : y1; }
+  const hit = (p: Spot, q: Spot) => { // kulkeeko jana verkon läpi
+    let t0 = 0, t1 = 1;
+    for (const [o, d, lo, hi] of [[p.x, q.x - p.x, -hw + 0.05, hw - 0.05], [p.y, q.y - p.y, y0 + 0.05, y1 - 0.05]]) {
+      if (Math.abs(d) < 1e-9) { if (o <= lo || o >= hi) return false; continue; }
+      const u = (lo - o) / d, v = (hi - o) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+    }
+    return t0 < t1;
+  };
+  const out = (p: Spot) => ({ x: p.x, y: p.y * s });
+  if (!hit(a, b)) return out(b);
+  const corners = [-1, 1].flatMap((x) => [y0 - 0.15, y1 + 0.15].map((y) => ({ x: x * (hw + 0.15), y })));
+  const rest = (c: Spot) => (!hit(c, b) ? gap(c, b) : Math.min(...corners.filter((e) => e !== c && !hit(c, e) && !hit(e, b)).map((e) => gap(c, e) + gap(e, b))));
+  let best = Infinity, pick = b;
+  for (const c of corners) { const d = gap(a, c) + rest(c); if (gap(a, c) > 0.2 && !hit(a, c) && d < best) { best = d; pick = c; } }
+  return out(pick);
 }
 
 // ---------- Hyökkäys ----------
@@ -280,8 +304,37 @@ export function posts(b: Spot, s: 1 | -1, d: Defence = '212'): Record<Post, Spot
   };
 }
 const shapeOf = (w: World, team: Team): Shape | null => { const s = w.plan[team]; return s && w.ai ? DEFENCES[s.defence] ?? null : null; };
+const other = (t: Team): Team => (t === 'home' ? 'away' : 'home');
+/** Kärsivällisyys: puolustus ei odota loputtomiin. still = pallo on pysynyt alle reach metrin päässä samasta kohdasta, kept = joukkue on pitänyt sitä odotusalueella (s).
+ * hunt = karvaus alkoi. Se jatkuu, kunnes pallo vaihtaa omistajaa tai poistuu odotusalueelta. */
+export type Linger = { team: Team | null; x: number; y: number; still: number; kept: number; hunt: boolean };
+export const newLinger = (): Linger => ({ team: null, x: 0, y: 0, still: 0, kept: 0, hunt: false });
+/** Paikallaan pidon raja on tasossa (LEVELS.calm). kept = syöttelyn raja, kill = lisäaika alivoimalla (s). */
+export const LINGER = { reach: 3, kept: 8, kill: 2 };
+/** Onko pallo alueella, jolla puolustava joukkue muuten antaisi sen olla rauhassa? */
+function calmZone(w: World, team: Team, at: Spot): boolean {
+  const k = shapeOf(w, team), y = at.y * flip(team);
+  return killWaits(w, team, at) || (k !== null && y < k.press) || (team === 'away' && !padOf(w, team) && levelOf(w).room > 0 && y < -QUARTER);
+}
+export function stepLinger(w: World) {
+  const s = w.linger, b = w.ball, o = b.owner === null ? null : w.players[b.owner], team = o ? o.team : s.team;
+  // Pallollisen paikka ratkaisee kuten planWaitsissa, mutta Helpon neljännes mitataan pallosta
+  if (!w.ai || w.restart || w.solo || !team || team !== s.team || !(calmZone(w, other(team), b) || (o && calmZone(w, other(team), o)))) {
+    w.linger = { ...newLinger(), team: w.restart ? null : team, x: b.x, y: b.y };
+    return;
+  }
+  if (o?.role === 'G') return; // maalivahdilla on oma aikarajansa, kello odottaa
+  if (gap(s, b) > LINGER.reach) { s.x = b.x; s.y = b.y; s.still = 0; }
+  s.still += DT; s.kept += DT;
+  const more = edge(w, other(team)) < 0 ? LINGER.kill : 0;
+  if (s.still >= levelOf(w).calm + more || s.kept >= LINGER.kept + more) s.hunt = true;
+}
+/** Onko joukkueen kärsivällisyys loppunut? */
+export const hunting = (w: World, team: Team) => w.linger.hunt && w.linger.team === other(team);
+
 /** Annetaanko pallollisen olla rauhassa? Muoto odottaa, kun pallo on syvällä vastustajan päässä. */
 export function planWaits(w: World, team: Team, at: Spot): boolean {
+  if (hunting(w, team)) return false;
   const k = shapeOf(w, team);
   return killWaits(w, team, at) || (k !== null && at.y * flip(team) < k.press && w.time - w.plan[team]!.d.lost > k.regain);
 }
@@ -325,6 +378,11 @@ export function planDefend(w: World, p: Player, heads: Player[]): Command | null
     for (const q of foes) if (gap(q, ball) < best && gap(q, ball) > 2.5) { best = gap(q, ball); near = q; }
     if (near) { const q: Spot = near; at.slot = { x: ball.x + (q.x - ball.x) * 0.65, y: Math.min(12, ball.y + (q.y - ball.y) * 0.65 + 0.6) }; }
   }
+  if (foe && hunting(w, p.team)) {
+    // Yksi lähti riistämään: toinen peittää syötön lähimmälle, muut pitävät muodon
+    const near = foes.reduce<Spot | null>((a, q) => (!a || gap(q, ball) < gap(a, ball) ? q : a), null);
+    if (near) at.help = { x: ball.x + (near.x - ball.x) * 0.6, y: ball.y + (near.y - ball.y) * 0.6 };
+  }
   const key = `${men}|${d.low}${d.side}`;
   if (key !== d.key || w.time > d.until || w.time < d.until - 1) {
     const old = d.posts, centre: Post = s.defence === '122' ? 'press' : 'slot';
@@ -346,7 +404,6 @@ export function planDefend(w: World, p: Player, heads: Player[]): Command | null
 }
 
 // ---------- Taktiikan vaihto tauolla ----------
-const other = (t: Team): Team => (t === 'home' ? 'away' : 'home');
 /** Uusi taktiikka joukkueelle. Muisti alkaa alusta. null = ilman kuvioita. */
 export function setPlan(w: World, team: Team, p: Plan | null) {
   if (!p) { w.plan[team] = null; return; }

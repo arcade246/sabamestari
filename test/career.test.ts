@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CAREER, careerMoves, cleanCareer, nextSeason, shiftTo, squadLevel, startCareer, syncCareer, type Career } from '../src/career.ts';
+import { CAREER, careerMoves, cleanCareer, nextSeason, starRank, shiftTo, squadLevel, startCareer, syncCareer, type Career } from '../src/career.ts';
 import { formatOf, myGame, recordGame, simulateMine, table, type Season } from '../src/season.ts';
 import { diceOf, validSkill } from '../src/skills.ts';
 import { drawTeam } from '../src/players.ts';
 import { cleanStore } from '../src/store.ts';
-import { DIVISIONS, RIVALS } from '../src/teams.ts';
+import { RIVALS } from '../src/teams.ts';
 
 const skills = (seed: string) => drawTeam(diceOf(seed)).map((c) => c.skill);
 const play = (c: Career, s: Season, how: 'win' | 'lose' | 'sim') => { while (myGame(s)) { if (how === 'sim') simulateMine(s); else recordGame(s, how === 'win' ? 6 : 1, how === 'win' ? 1 : 6); syncCareer(c, s); } };
@@ -17,17 +17,17 @@ test('tason siirto on tasainen: vahvuudet säilyvät ja taidot pysyvät asteikol
   }
 });
 
-test('ura alkaa 3. divisioonasta 2,5 tähdellä ja muut sarjat etenevät samaa tahtia', () => {
-  const { career: c, season: s } = startCareer(skills('a'), 2, 7); assert.equal(c.at, 3); assert.equal(formatOf(s).division, 3); assert.equal(s.level, 'easy'); assert.ok(Math.abs(squadLevel(s.squad.skill) - CAREER.start) < 0.13);
+test('ura alkaa 3. divisioonasta kahdella tähdellä ja muut sarjat etenevät samaa tahtia', () => {
+  const { career: c, season: s } = startCareer(skills('a'), 2, 7); assert.equal(c.at, 3); assert.equal(formatOf(s).division, 3); assert.equal(s.level, 'easy'); assert.equal(CAREER.start, 2); assert.ok(Math.abs(squadLevel(s.squad.skill) - CAREER.start) < 0.13);
   for (let r = 1; r <= 9; r++) { simulateMine(s); syncCareer(c, s); for (const o of c.others) if (o) { assert.equal(o.round, r); assert.ok(table(o, 0).every((q) => q.played === r)); } }
   assert.ok(c.others.every((o, d) => (d === 3 ? o === null : o!.winner !== null)));
 });
 
-test('voittaja nousee Liigaan ja vahvistuu joka kerralla, häviäjä putoaa ja pitää tähtensä', () => {
+test('voittaja nousee Liigaan ja on uudessa sarjassa heikoimpia muttei heikoin, häviäjä putoaa ja pitää tähtensä', () => {
   let { career: c, season: s } = startCareer(skills('b'), 2, 9); const levels: string[] = [s.level];
   for (let k = 0; k < 3; k++) {
     play(c, s, 'win'); assert.equal(careerMoves(c, s).length, 12); assert.throws(() => nextSeason(c, startCareer(skills('x'), 2, 1).season, 2, 1));
-    const n = nextSeason(c, s, 2, 50 + k); assert.equal(n.career.at, 2 - k); assert.ok(squadLevel(n.season.squad.skill) >= DIVISIONS[2 - k].stars - 1e-9); assert.ok(squadLevel(n.season.squad.skill) >= squadLevel(s.squad.skill) - 1e-9);
+    const n = nextSeason(c, s, 2, 50 + k); assert.equal(n.career.at, 2 - k); const rank = starRank(squadLevel(n.season.squad.skill), n.season.teams.slice(1)); assert.ok(rank >= 6 && rank <= 9, `${k}: ${rank}`); assert.ok(squadLevel(n.season.squad.skill) >= squadLevel(s.squad.skill) - 1e-9);
     c = n.career; s = n.season; levels.push(s.level);
   }
   assert.deepEqual(levels, ['easy', 'normal', 'hard', 'extreme']); assert.deepEqual(c.past.map((p) => p.place), [1, 1, 1]);
@@ -41,6 +41,7 @@ test('sarjojen koot säilyvät ja jokainen joukkue on aina yhdessä sarjassa, ta
     if (k % 4 === 0) { const back = cleanCareer(JSON.parse(JSON.stringify(c)), JSON.parse(JSON.stringify(s)), base)!; assert.deepEqual(back, { career: c, season: s }); }
     play(c, s, k % 7 === 3 ? 'win' : 'sim'); const moves = careerMoves(c, s); assert.equal(new Set(moves.map((m) => m.club)).size, 12); for (const m of moves) seen.add(`${m.from}${m.to}`);
     const n = nextSeason(c, s, 2, k * 31); c = n.career; s = n.season;
+    assert.ok(starRank(squadLevel(s.squad.skill), s.teams.slice(1)) <= 9, 'kausi ei ala sarjan heikoimpana');
     assert.deepEqual([...c.clubs.flat()].sort((a, b) => a - b), RIVALS.map((_, i) => i)); c.clubs.forEach((a, d) => assert.equal(a.length, d === c.at ? 9 : 10)); assert.equal(s.teams.length, 10);
   }
   assert.equal(c.past.length, 40); assert.equal(seen.size, 6);

@@ -7,6 +7,7 @@ import { cleanStore } from '../src/store.ts';
 import { DIVISIONS, RIVALS, clubsIn } from '../src/teams.ts';
 import { createSeason } from '../src/season.ts';
 
+const TULI = RIVALS.findIndex((r) => r.name === 'Tervalammen Tuli');
 const flat = (v: number) => Array.from({ length: 11 }, (_, i) => Array<number>(i === KEEPER_CARD ? 3 : 6).fill(v));
 const avg = (a: number[]) => a.reduce((t, v) => t + v, 0) / a.length;
 
@@ -16,7 +17,7 @@ test('oma joukkue arvotaan aina 3,0-3,2 tähden tasolle, taidot puolen tähden v
     const s = drawOwnSkills(diceOf(`arvonta ${n}`)), level = teamLevel(s); seen.add(JSON.stringify(s));
     assert.ok(level >= 3 && level <= 3.2, String(level)); assert.equal(teamStars(s), 3); assert.ok(s.every(validSkill));
   }
-  assert.equal(seen.size, 300); assert.equal(starText(3.5), '★★★½'); assert.equal(playerStars([3, 3, 3, 3.5, 4, 4]), 3.5);
+  assert.equal(seen.size, 300); assert.equal(starText(3.5), '★★★⯪'); assert.equal(playerStars([3, 3, 3, 3.5, 4, 4]), 3.5);
 });
 
 test('vastustajien tähdet vastaavat vahvuutta, pysyvät samoina ja pörssitähdet ovat parhaat', () => {
@@ -26,7 +27,7 @@ test('vastustajien tähdet vastaavat vahvuutta, pysyvät samoina ja pörssitähd
     const [a, b] = bestOf(c); means.forEach((m, i) => { if (i !== KEEPER_CARD && i !== a) { assert.ok(means[a] >= m); if (i !== b) assert.ok(means[b] >= m); } });
     assert.deepEqual(cleanRoster([{ skill: [5, 5, 5, 5, 5, 5] }], c)[0].skill, cards[0].skill); // tallennus ei muuta vastustajia
   });
-  assert.equal(teamStars(defaultRoster(0).map((c) => c.skill)), 4.5); assert.equal(teamStars(defaultRoster(14).map((c) => c.skill)), 1.5);
+  assert.equal(teamStars(defaultRoster(0).map((c) => c.skill)), 4.5); assert.equal(teamStars(defaultRoster(14).map((c) => c.skill)), 2.5);
 });
 
 test('vanha tallennus saa taidot, nimet ja tilastot säilyvät, vialliset taidot arvotaan uudelleen', () => {
@@ -53,7 +54,7 @@ test('viiden tähden joukkue voittaa yhden tähden joukkueen selvästi', () => {
   assert.ok(strong > weak * 2, `${strong}-${weak}`);
 });
 
-test('39 joukkuetta neljässä sarjassa: keskiarvot 4, 3, 2 ja 1,5, vanhat joukkueet samoilla paikoilla', () => {
+test('39 joukkuetta neljässä sarjassa: keskiarvot 4, 3, 2,5 ja 1,5, vanhat joukkueet samoilla paikoilla', () => {
   assert.equal(RIVALS.length, 39); assert.equal(new Set(RIVALS.map((r) => r.name)).size, 39); assert.equal(new Set(RIVALS.map((r) => JSON.stringify(r.kit))).size, 39);
   assert.deepEqual(DIVISIONS.map((_, d) => clubsIn(d).length), [10, 10, 10, 9]);
   DIVISIONS.forEach((d, n) => {
@@ -63,6 +64,6 @@ test('39 joukkuetta neljässä sarjassa: keskiarvot 4, 3, 2 ja 1,5, vanhat joukk
   });
   assert.deepEqual([RIVALS[0].name, RIVALS[14].name], ['Kuusiniemen Karhut', 'Hiekkaharjun Hurjat']); // tallennukset viittaavat indekseihin
   assert.ok(RIVALS.every((r) => r.name.length <= 20));
-  assert.deepEqual([cleanStore({ rival: 38 }).rival, cleanStore({ rival: 39 }).rival, cleanStore({ mate: 38 }).mate], [38, -1, 38]);
+  assert.deepEqual([cleanStore({ rival: 38 }).rival, cleanStore({ rival: 39 }).rival, cleanStore({ mate: 38 }).mate], [38, TULI, 38]);
   for (let seed = 0; seed < 50; seed++) assert.ok(createSeason('cup16', 'normal', 2, seed).teams.slice(1).every((c) => RIVALS[c].division < 3));
 });
