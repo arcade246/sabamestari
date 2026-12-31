@@ -66,7 +66,7 @@ test('keskialoitukset: voitot ja häviöt lasketaan, pohjaan jäänyt nappi ei o
 });
 
 test('harjoituksen valinnat tallentuvat, vialliset korjataan', () => {
-  assert.deepEqual(cleanDrill({ kind: 'in', corner: 3, mixed: true, total: 20 }), { kind: 'in', corner: 3, mixed: true, total: 20 });
-  assert.deepEqual(cleanDrill({ kind: 'x', corner: 9, total: 7 }), { kind: 'free', corner: 0, mixed: false, total: 10 });
+  assert.deepEqual(cleanDrill({ kind: 'in', corner: 3, mixed: true, total: 20, men: 3, flip: 10 }), { kind: 'in', corner: 3, mixed: true, total: 20, men: 3, flip: 10 });
+  assert.deepEqual(cleanDrill({ kind: 'x', corner: 9, total: 7 }), { kind: 'free', corner: 0, mixed: false, total: 10, men: 3, flip: 10 });
   assert.equal(cleanStore({}).drill.kind, 'free');
 });

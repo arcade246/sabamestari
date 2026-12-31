@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Capture, PadReader, bindName, bindPad, cleanPads, defaultSetup, direction, padActions, padKey, padName, pressedNow, type Raw } from '../src/pad.ts';
+import { Capture, PadReader, bindName, bindPad, cleanPads, defaultSetup, direction, padActions, padKey, pressedNow, type Raw } from '../src/pad.ts';
 import { cleanStore } from '../src/store.ts';
 import { pickSeat, seatsFor } from '../src/seats.ts';
 
@@ -58,7 +58,7 @@ test('napin asetus: odottaa nostoa, tunnistaa napin, akselin ja ristin, liipaisi
   const s = defaultSetup(raw(OLD)); bindPad(s, 'pass', 'b0'); assert.deepEqual([s.binds.pass, s.binds.shoot], [['b0'], ['b2']]); assert.deepEqual(s.binds.lob, ['b1']); // vaihtavat paikkaa
   assert.equal(bindName(raw(X360), 'b0'), 'A (alhaalla)'); assert.equal(bindName(raw(OLD), 'b4'), 'Nappi 5'); assert.equal(bindName(raw(OLD), 'h9u'), 'Risti ↑');
   assert.deepEqual(pressedNow(raw(X360, [2], [0, -1, 0, 0])), ['b2', 'a1-']);
-  assert.equal(padName(X360), 'Xbox 360 Controller'); assert.equal(padName(BIT), '8BitDo SN30 Pro');
+  
 });
 
 test('tallennus: omat napit säilyvät, vialliset karsitaan', () => {

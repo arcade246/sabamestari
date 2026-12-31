@@ -114,3 +114,18 @@ test('tauko, yhteyden katkeaminen, erätauko ja hidastus koskevat molempia', () 
   assert.ok(!clash(d.kits.home, d.kits.away), 'samanlaiset asut erottuvat');
   w.over = true; const score = w.score.home; assert.ok(score > 0); readyDuel(d, 'home'); assert.ok(w.over); readyDuel(d, 'away'); assert.ok(!w.over && w.score.home === 0 && w.guest !== null);
 });
+
+test('taktiikat: kumpikin pelaa omallaan, vaihto tulee voimaan vasta erän alussa ja uusinta käyttää viimeisintä', () => {
+  const plan = (t: Team, d: ReturnType<typeof duel>) => { const p = d.world.plan[t]; return p && `${p.attack}+${p.defence}`; };
+  const off = duel(); assert.deepEqual([off.world.plan.home, off.world.plan.away], [null, null], 'ilman valintaa ei kuvioita');
+  const d = createDuel({ ...side('Koti', 1), plan: { attack: 'wide', defence: '122' } }, { ...side('Vieras', 41), plan: { attack: 'direct', defence: '221' } }, { rules: defaultRules(1) }, 99);
+  assert.deepEqual([plan('home', d), plan('away', d)], ['wide+122', 'direct+221']);
+  const seen = turnWorld(d.world).plan; assert.equal(seen.home!.attack, 'direct', 'vieras näkee omansa kotina');
+  d.sides.away.plan = { attack: 'overload', defence: '212' }; for (let k = 0; k < 60; k++) stepDuel(d, { home: idle, away: idle });
+  assert.equal(plan('away', d), 'direct+221', 'ei vaihdu kesken erän');
+  d.world.draw = null; d.world.breakTime = 2; readyDuel(d, 'home'); assert.equal(plan('away', d), 'direct+221'); readyDuel(d, 'away');
+  assert.deepEqual([d.world.period, plan('home', d), plan('away', d)], [2, 'wide+122', 'overload+212']);
+  d.sides.home.plan = null; d.world.breakTime = 2; readyDuel(d, 'home'); readyDuel(d, 'away'); assert.deepEqual([d.world.period, plan('home', d)], [3, null], 'tauolla pois kuvioista');
+  d.world.over = true; d.sides.home.plan = { attack: 'rotate', defence: '221' }; readyDuel(d, 'home'); readyDuel(d, 'away');
+  assert.deepEqual([d.world.over, plan('home', d), plan('away', d)], [false, 'rotate+221', 'overload+212']);
+});

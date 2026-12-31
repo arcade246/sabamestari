@@ -9,7 +9,7 @@ const SPOT = { x: 6.2, y: 11 }; // sama paikka kuin simulaation tuuletuksessa
 /** Maalin tuuletus arvotaan maalin hetkestä, joten se on sama molemmilla pelaajilla ja hidastuksessa. */
 export function partyOf(w: World): Party | null {
   const e = w.event;
-  if (w.goalTimer <= 0 || w.goalTimer >= 2.9 || e?.type !== 'goal') return null;
+  if (w.drill || w.goalTimer <= 0 || w.goalTimer >= 2.9 || e?.type !== 'goal') return null;
   return PARTIES[Math.imul(Math.round(e.time * 60), 0x9e3779b1) >>> 30];
 }
 /** Kuinka kaukana tekijä on tuuletuspaikastaan (m). */

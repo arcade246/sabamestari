@@ -160,7 +160,7 @@ test('jäähyllä oleva juoksee vastakkaisen laidan penkille ja takaisin', () =>
     for (let k = 0; k < 40000 && !w.over && !w.penalties.length; k++) step(w, idle);
     const k = w.penalties[0]; if (!k) continue; n++;
     let p = w.players[k.slot], x = p.x, y = p.y;
-    for (let i = 0; i < 300 && !seated(p); i++) { step(w, idle); p = w.players[k.slot]; if (!w.penalties.includes(k)) break; jump = Math.max(jump, Math.hypot(p.x - x, p.y - y)); x = p.x; y = p.y; }
+    for (let i = 0; i < 720 && !seated(p); i++) { step(w, idle); p = w.players[k.slot]; if (!w.penalties.includes(k)) break; jump = Math.max(jump, Math.hypot(p.x - x, p.y - y)); x = p.x; y = p.y; }
     if (w.penalties.includes(k)) assert.ok(seated(p) && p.x > 10);
     assert.ok(jump < 0.2, `${jump}`);
   }

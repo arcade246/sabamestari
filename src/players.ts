@@ -1,8 +1,12 @@
 // Pelaajakortit: jokaisen joukkueen 11 pelaajaa nimineen, numeroineen ja tilastoineen.
 import { emptyStat, type Stat, type World, type Team } from './sim.ts';
+import { diceOf, drawOwnSkills, drawSkills, drawSubSkills, levelFor, validSkill } from './skills.ts';
+import { RIVALS } from './teams.ts';
 
-/** games = pelatut ottelut. Muut kertyvät otteluista. */
-export type Card = { name: string; number: number; games: number } & Stat;
+/** Kaikki tilastot tallennetaan korttiin samoilla nimillä kuin ottelussa. */
+const STATS = Object.keys(emptyStat()) as (keyof Stat)[];
+/** games = pelatut ottelut. Muut kertyvät otteluista. skill = ominaisuudet tähtinä (skills.ts). */
+export type Card = { name: string; number: number; games: number; skill: number[] } & Stat;
 /** Paikat kortin järjestyksen mukaan: ykköskenttä, maalivahti, kakkoskenttä. */
 export const PLACES = ['Laituri', 'Sentteri', 'Laituri', 'Puolustaja', 'Puolustaja', 'Maalivahti', 'Laituri', 'Sentteri', 'Laituri', 'Puolustaja', 'Puolustaja'];
 export const KEEPER_CARD = 5;
@@ -14,10 +18,17 @@ const LAST = ('Rantala Kivelä Suomela Hakkarainen Lehtola Koskela Vainio Pesone
   'Hirvelä Pulkkinen Aaltonen Kangas Moilanen Uotila Raitala Väisänen Honkala Turpeinen Mattila Kokko Silvennoinen Paavola Leppälä Huttunen Eskola Tolvanen Mäenpää Airola Hyvärinen Pitkälä Räsänen Kallio Savola Puustinen ' +
   'Nieminen Autio Tervonen Joutsela Heiskanen Lahtela Vartia Korpela Mononen Ylitalo Kaukola Piirainen Suhonen Anttila Hakala Vilkuna Jääskelä Ronkainen Taipale Melender Kuosmanen Riihelä Sipilä Tanskanen Lindroos Arola ' +
   'Holopainen Pajula Venäläinen Isotalo Kemppainen Rinne Hartikainen Salo Tikka Viitala Parkkinen Merilä Kankkunen Norola Väyrynen Paloheimo Lukkari Kuittinen Hautala Simola Pennanen Ruotsala Jokinen Vihavainen Kauppila ' +
-  'Manninen Toropainen Ikola Lipponen Hovila Rekola Sallinen Kotila Matikainen Lepistö Pyykkö Hannula Reinikainen').split(' ');
+  'Manninen Toropainen Ikola Lipponen Hovila Rekola Sallinen Kotila Matikainen Lepistö Pyykkö Hannula Reinikainen ' +
+  'Ahlgren Ahonen Alhainen Ansamaa Auvinen Eronen Halonen Hankala Harjunpää Haukkala Heinonen Hiltula Hirsimäki Hokkanen Huovila Hurskainen Hyytiä Häyrinen Ikonen Isokangas Jaatinen Jalkanen ' +
+  'Jormakka Jurvala Kaipainen Kallunki Kananen Karjula Karvala Kauranen Kekäläinen Kerttula Kettula Kilpiä Kivistö Koistila Kontio Korteniemi Koskiluoma Kotilainen Kukkola Kumpula Kurkela Kyllönen ' +
+  'Käpylä Laakkola Laitila Lammela Lankinen Lehtovaara Leinola Lepola Liukkonen Lohikoski Luhtala Lyytikkä Malmivaara Markkula Mikkonen Muhola Mustajärvi Myllyniemi Mäkelin Männistö Naukkala Nevala ' +
+  'Niinimaa Nokela Nummela Nuutila Ollikka Orava Oravala Paananen Pakkala Palosaari Parviala Pellikka Perttula Petäjä Pihkala Pirttilä Poikola Puhakka Puranen Pyhälä Pääkkö Raappana').split(' ');
 const ABROAD = ['Linus Bergqvist', 'Tomáš Hruška', 'Marco Zellweger', 'Kristaps Ozolkalns', 'Emil Sandberg', 'Ondřej Malík', 'Jonas Brunnhofer', 'Mats Haugland', 'Rasmus Kjærby', 'Liam Ashcombe', 'Viktor Nordahl', 'Jakub Vrbický',
-  'Andris Liepkalns', 'Luca Steinegger', 'Oskar Wikland', 'Piotr Zawilski', 'Noah Fairbanks', 'Kenji Morisaki', 'Matej Kováčik', 'Anton Hallgren', 'Diego Salvatierra', 'Marten Kuusk', 'Lars Hovden', 'Pavel Doležel'];
-/** Sadan pelaajan lista, josta uuden pelaajan oma joukkue arvotaan. */
+  'Andris Liepkalns', 'Luca Steinegger', 'Oskar Wikland', 'Piotr Zawilski', 'Noah Fairbanks', 'Kenji Morisaki', 'Matej Kováčik', 'Anton Hallgren', 'Diego Salvatierra', 'Marten Kuusk', 'Lars Hovden', 'Pavel Doležel',
+  'Nils Åkerholm', 'Radek Smetánka', 'Beat Hürlimann', 'Edgars Vītolnieks', 'Henrik Solbakk', 'Filip Stránický', 'Reto Ammersinn', 'Magnus Tveitdal', 'Søren Lykkegård', 'Callum Wetherby', 'Isak Fjällström', 'Vojtěch Hradil',
+  'Raivis Kalnbērzs', 'Sandro Bellinzoni', 'Gustav Ekelöf', 'Tomasz Brzeziak', 'Ethan Marlowe', 'Haruto Shimokawa', 'Juraj Hornáček', 'Axel Rosenquist', 'Mateo Villafranca', 'Priit Tammsalu', 'Sindre Haugstad', 'Michal Kopřivka',
+  'Ludvig Stenmarker', 'Aksel Dybvik', 'Urs Kaltenbach', 'Gints Priedkalns', 'Dominik Wolfsgruber', 'Owen Hartfield', 'Melker Sjölander', 'Lukáš Bezděkov', 'Bence Szalontai', 'Joris Vandermeer', 'Siim Raudkivi', 'Theo Lindqvister'];
+/** Kahdensadan pelaajan lista, josta uuden pelaajan oma joukkue arvotaan. */
 export const POOL = (
   'Aaro Aarnio, Luka Alatalo, Timi Eerola, Erkka Einola, Oiva Erkkilä, Urpo Forsell, Johannes Haavisto, Raimo Haikala, Alvar Halmela, Kristian Harjula, ' +
   'Taavi Heinola, Eemeli Helenius, Nestori Hietanen, Touko Hiltunen, Jarkko Hirvonen, Perttu Hongisto, Vilho Huhtala, Kai Hyppönen, Sauli Häkli, Arvo Ihalainen, ' +
@@ -28,39 +39,93 @@ export const POOL = (
   'Joakim Majava, Petteri Malinen, Werneri Marjola, Kasper Metsola, Simo Miettunen, Atte Mikkola, Mikko Mäkelä, Tommi Naukkarinen, Ilmari Niemelä, Patrik Niittymaa, ' +
   'Viljami Norri, Juuso Oinas, Sakari Ollila, Akseli Palola, Markus Peltonen, Tino Perälä, Hannes Pihlaja, Onni Piippo, Uuno Pohjola, Joona Purola, ' +
   'Reino Pöyry, Benjamin Raatikainen, Lasse Rajala, Tapio Rantanen, Eero Ristola, Niilo Ruokola, Tuukka Saarnio, Jarno Saastamo, Petri Sirola, Väinö Sorvali, ' +
-  'Karri Suvanto, Sebastian Takala, Asko Tammela, Miro Tiihonen, Toni Tuomela, Iiro Uusitalo, Pasi Vahtera, Vesa Vanhala, Jukka Virkki, Saku Ylönen').split(', ');
+  'Karri Suvanto, Sebastian Takala, Asko Tammela, Miro Tiihonen, Toni Tuomela, Iiro Uusitalo, Pasi Vahtera, Vesa Vanhala, Jukka Virkki, Saku Ylönen, ' +
+  'Aapeli Aarnikoivu, Aatos Aavikko, Akusti Ahomäki, Anton Ahtila, Armas Alasaari, Artturi Annila, Asser Arponen, Aulis Asikka, Eemil Auranen, Eevert Backlund, ' +
+  'Eliel Eklöf, Elmo Eloranta, Emil Erola, Ensio Etelämäki, Erno Haapaniemi, Esko Haarala, Frans Hakamäki, Hannes Halla, Harri Halttula, Heimo Harjanne, ' +
+  'Hugo Harmaala, Iivari Hautamaa, Ismo Heikkerö, Jalmari Heinämäki, Jami Helminen, Jari Hietaranta, Jesper Hiidenmaa, Jimi Hilpinen, Jori Hirvikoski, Jouko Hollola, ' +
+  'Julius Honkavaara, Jyri Horttana, Kaapo Hukkala, Kari Huttula, Kauko Hyppölä, Kerkko Iivonen, Kosti Ilmola, Kyösti Isoaho, Lari Itkola, Lenni Jaakola, ' +
+  'Leo Jauhola, Luukas Jokiranta, Marko Joutsen, Max Junnila, Miska Juurikka, Mitja Jylhä, Nuutti Kaakkola, Oliver Kaarela, Olavi Kaarna, Otto Kaitala, ' +
+  'Paavali Kalliomaa, Peetu Kanto, Pekko Kaskela, Rauno Katajala, Reijo Kaunisto, Roni Kellosalo, Ruben Keskinarkaus, Samu Kiiveri, Santtu Kiviniitty, Seppo Koivuranta, ' +
+  'Silvo Kolkka, Sisu Korpiaho, Taisto Koskenniemi, Tapani Kotamäki, Tatu Kuisma, Teijo Kultala, Terho Kuusiluoma, Timo Kytölä, Toni Lahdenmäki, Touko Lakkala, ' +
+  'Tuomo Latvala, Ukko Lehmusvaara, Unto Leppäaho, Usko Lintula, Valde Louhela, Valtteri Lounasmeri, Verneri Lumiaho, Viki Maijala, Viljar Mannila, Vilpas Metsäranta, ' +
+  'Voitto Mustakallio, Väinämö Muurinen, Aki Männikkö, Alpo Nevanperä, Arto Niittylä, Arho Nurmikko, Dani Oksala, Eetu Onnela, Eikka Palokangas, Esa Peltoniemi, ' +
+  'Hemmo Pirhonen, Ilari Pohjanpelto, Jirka Puhtila, Joni Rajamäki, Jooa Rantasalo, Kalevi Rautajoki, Karo Riihimäki, Kaius Ristimäki, Lauri Rönkkö, Matti Saukkola').split(', ');
 const NUMBERS = [9, 10, 17, 4, 6, 1, 22, 8, 13, 5, 3];
 
-const blank = (name: string, number: number): Card => ({ name, number, games: 0, ...emptyStat() });
+const blank = (name: string, number: number): Card => ({ name, number, games: 0, skill: [], ...emptyStat() });
+/** Taidot nimistä: vastustajilla aina samat, vanhan tallennuksen oma joukkue saa omansa ilman uutta arvontaa joka latauksella. */
+function withSkills(cards: Card[], club: number): Card[] {
+  const dice = diceOf(cards.map((c) => c.name).join()), all = club < 0 ? drawOwnSkills(dice) : drawSkills(levelFor(RIVALS[club].rating), bestOf(club), dice);
+  cards.forEach((c, i) => { c.skill = all[i]; });
+  return cards;
+}
+/** Vastustajan kaksi parasta pelaajaa: samat kuin pistepörssin tähdet. */
+export const bestOf = (club: number): [number, number] => [club % 3, [(club + 1) % 3, 6 + (club % 3)][club % 2]];
+/** Sukunimet: ensimmäiset 15 vastustajaa käyttävät listan 140 ensimmäistä nimeä kuten ennenkin, seuraavat uusia ja lopuksi sekoitettuna koko listaa. */
+const surname = (t: number, k: number) => LAST[t <= 15 ? k % 140 : k - 36 < LAST.length ? k - 36 : (k * 13 + 120) % LAST.length];
 /** Joukkueen alkuperäiset pelaajat. club -1 on oma joukkue, muut RIVALS-listan indeksejä. */
 export function defaultRoster(club: number): Card[] {
   const t = club + 1, first = t + Math.floor(t / 2), foreign = new Map([[(t * 3 + 1) % 5, first]]);
   if (t % 2) foreign.set(6 + (t * 2) % 5, first + 1); // joka toisessa joukkueessa kaksi ulkomaalaista
-  return NUMBERS.map((n, i) => {
+  return withSkills(NUMBERS.map((n, i) => {
     const k = t * 11 + i, abroad = foreign.get(i);
     // Joukkueilla on eri numeroita, maalivahti on aina 1, 30 tai 35
     const number = club < 0 ? n : i === KEEPER_CARD ? [1, 30, 35][t % 3] : n + (((t * 5 + i * 7) % 6) * 10) % 60;
-    return blank(abroad === undefined ? `${FIRST[(k * 7 + t) % FIRST.length]} ${LAST[k % LAST.length]}` : ABROAD[abroad], number);
-  });
+    return blank(abroad === undefined ? `${FIRST[(k * 7 + t) % FIRST.length]} ${surname(t, k)}` : ABROAD[abroad], number);
+  }), club);
 }
 
-/** Arvo listalta 11 eri nimeä. random antaa luvun 0-1. */
+/** Oman joukkueen varapelaajat: eivät pelaa, ellei heitä vaihda kokoonpanoon. Kokoonpano on 11 korttia, joten varapelaajien paikat ovat 11 ja 12. */
+export const SUBS = 2;
+const SUB_NUMBERS = [19, 27];
+/** Arvo listalta eri nimet kokoonpanolle ja varapelaajille. random antaa luvun 0-1. */
 export function drawNames(random: () => number = Math.random): string[] {
   const left = [...POOL];
-  return NUMBERS.map(() => left.splice(Math.min(left.length - 1, Math.floor(random() * left.length)), 1)[0]);
+  return [...NUMBERS, ...SUB_NUMBERS].map(() => left.splice(Math.min(left.length - 1, Math.floor(random() * left.length)), 1)[0]);
 }
 
+const count = (n: unknown) => (Number.isInteger(n) && (n as number) >= 0 ? (n as number) : 0);
+const statsOf = (s: Partial<Card>): Stat => { const out = emptyStat(); for (const k of STATS) out[k] = count(s[k]); return out; };
 export const cleanPlayer = (v: unknown, or: string) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 22) : '') || or;
 /** Tallennettujen korttien tarkistus: puuttuvat ja vialliset kohdat alkuperäisistä, numerot aina eri. */
 export function cleanRoster(v: unknown, club: number): Card[] {
-  const saved = Array.isArray(v) ? v : [], base = defaultRoster(club), count = (n: unknown) => (Number.isInteger(n) && (n as number) >= 0 ? (n as number) : 0), used = new Set<number>();
-  return base.map((d, i) => {
+  const saved = Array.isArray(v) ? v : [], base = defaultRoster(club), used = new Set<number>();
+  const cards = base.map((d, i) => {
     const s = (typeof saved[i] === 'object' && saved[i] ? saved[i] : {}) as Partial<Card>;
     let number = Number.isInteger(s.number) && s.number! >= 1 && s.number! <= 99 ? s.number! : d.number;
     while (used.has(number)) number = (number % 99) + 1;
     used.add(number);
-    return { name: cleanPlayer(s.name, d.name), number, games: count(s.games), goals: count(s.goals), assists: count(s.assists), shots: count(s.shots), penalties: count(s.penalties) };
+    return { name: cleanPlayer(s.name, d.name), number, games: count(s.games), skill: d.skill, ...statsOf(s) };
   });
+  if (club >= 0) return cards; // tietokonejoukkueiden taidot eivät muutu
+  const kept = cards.map((_, i) => (saved[i] as Partial<Card> | null | undefined)?.skill);
+  if (kept.every(validSkill)) { cards.forEach((c, i) => { c.skill = [...kept[i]!]; }); return cards; }
+  return withSkills(cards, club);
+}
+/** Uusi oma joukkue: 11 pelaajaa ja varapelaajat peräkkäin. */
+export function drawTeam(random: () => number = Math.random): Card[] {
+  const skills = [...drawOwnSkills(random), ...drawSubSkills(random)], numbers = [...NUMBERS, ...SUB_NUMBERS];
+  return drawNames(random).map((n, i) => ({ ...blank(n, numbers[i]), skill: skills[i] }));
+}
+/** Varapelaajien tarkistus: puuttuvat arvotaan kokoonpanon nimistä, joten vanha tallennus saa aina samat. Numerot eroavat kokoonpanosta. */
+export function cleanSubs(v: unknown, roster: Card[]): Card[] {
+  const saved = Array.isArray(v) ? v : [], dice = diceOf(`vara${roster.map((c) => c.name).join()}`), names = drawNames(dice).filter((n) => !roster.some((c) => c.name === n)), skills = drawSubSkills(dice), used = new Set(roster.map((c) => c.number));
+  return SUB_NUMBERS.map((d, i) => {
+    const s = (typeof saved[i] === 'object' && saved[i] ? saved[i] : {}) as Partial<Card>;
+    let number = Number.isInteger(s.number) && s.number! >= 1 && s.number! <= 99 ? s.number! : d;
+    while (used.has(number)) number = (number % 99) + 1;
+    used.add(number);
+    return { name: cleanPlayer(s.name, names[i]), number, games: count(s.games), skill: validSkill(s.skill, 11 + i) ? [...s.skill] : skills[i], ...statsOf(s) };
+  });
+}
+/** Vaihda kahden kenttäpelaajan paikat. Paikat 0-10 ovat kokoonpano ja siitä eteenpäin varapelaajat. Maalivahti ei vaihda paikkaa. */
+export function swapCards(roster: Card[], subs: Card[], a: number, b: number): boolean {
+  if (a === b || a === KEEPER_CARD || b === KEEPER_CARD) return false;
+  const all = [...roster, ...subs];
+  if (!all[a] || !all[b]) return false;
+  [all[a], all[b]] = [all[b], all[a]];
+  roster.splice(0, roster.length, ...all.slice(0, roster.length)); subs.splice(0, subs.length, ...all.slice(roster.length));
+  return true;
 }
 /** Vaihda numero. Jos se on jo toisella, numerot vaihtavat paikkaa; palauttaa sen toisen. */
 export function setNumber(cards: Card[], i: number, number: number): number | null {
@@ -75,7 +140,7 @@ export function addMatch(cards: Card[], w: World, team: Team) {
   for (const c of cards) {
     const s = w.stats[team][c.number];
     c.games++;
-    if (s) { c.goals += s.goals; c.assists += s.assists; c.shots += s.shots; c.penalties += s.penalties; }
+    if (s) for (const k of STATS) c[k] += s[k];
   }
 }
 export function clearStats(cards: Card[]) { for (const c of cards) Object.assign(c, { games: 0 }, emptyStat()); }

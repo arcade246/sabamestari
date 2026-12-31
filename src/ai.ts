@@ -1,7 +1,9 @@
 // Tekoäly: päättää, mitä yksi kenttäpelaaja tekee. Ei muuta pelin tilaa muuten kuin
 // pelaajan oman ai-muistin osalta; sim.ts toteuttaa komennot samoilla säännöillä kuin ihmiselle.
+import { EDGE, READ, edge } from './skills.ts';
 import { GOAL } from './config.ts';
 import { CORNER, atPoint, boxPlay, cornerMate, cornerPlay, midPlay, midRetreat, midRunner, openPlay, opening, runner } from './tactics.ts';
+import { planAttack, planDefend, planHunters, planStay, planStyle, planWaits } from './plans.ts';
 import { BENCH_DOOR, DT, MATCH, MOVES, SETPLAY, levelOf, padOf, random, type Player, type Tackle, type Team, type World, takerSpot } from './sim.ts';
 
 export type Act = 'passLow' | 'passHigh' | 'shoot' | Tackle | 'deke' | 'poke' | 'block' | 'release';
@@ -106,7 +108,7 @@ export function aiCommand(w: World, i: number): Command {
   // Vapaalyönnin syöttö juuri lähtenyt: vartijat ehtivät vain katkoa läheltä menevän
   if (w.setPlay && w.setPlay.team !== p.team && w.setPlay.t > SETPLAY.time - w.setPlay.react && dist(p, b) > 1)
     return { x: 0, y: 0, sprint: false, act: cut ? 'poke' : undefined };
-  if (!owner && side !== p.team && chasers(w, p.team, hunters(w, p.team)).includes(p)) {
+  if (!owner && side !== p.team && !(b.kind === 'pass' && planWaits(w, p.team, b)) && chasers(w, p.team, hunters(w, p.team)).includes(p)) {
     const lead = Math.min(0.5, dist(p, b) / 14);
     const cmd = goTo(p, b.x + b.vx * lead, b.y + b.vy * lead, 1.5, 0.1, 0.5);
     if (cut) cmd.act = 'poke';
@@ -251,6 +253,8 @@ function chasers(w: World, team: Team, n: number): Player[] {
 }
 
 function attackShape(w: World, p: Player): Command {
+  const plan = planAttack(w, p);
+  if (plan) return plan;
   const open = openPlay(w, p);
   if (open) return open;
   const corner = cornerPlay(w, p);
@@ -282,7 +286,7 @@ function defend(w: World, p: Player, owner: Player | null): Command {
   if (carrierFoe?.charge && p.stun <= 0 && !p.block && dist(p, carrierFoe) > 1.7 && dist(p, carrierFoe) < 8
     && clearance([p], b, { x: 0, y: GOAL.line * m }) < 0.7 && random(w) < (!padOf(w, p.team) ? AI.blockRate : AI.mateBlockRate) * drive(w, p) * DT)
     return { x: 0, y: 0, sprint: false, act: 'block' };
-  const pack = carrierFoe ? pressers(w, p.team, carrierFoe, hunters(w, p.team)) : [], rank = pack.indexOf(p);
+  const pack = carrierFoe && !planWaits(w, p.team, carrierFoe) ? pressers(w, p.team, carrierFoe, hunters(w, p.team)) : [], rank = pack.indexOf(p);
   if (carrierFoe && rank >= 0) {
     // Prässääjä pysyy pallollisen ja oman maalin välissä ja yrittää riistoa
     const gx = -carrierFoe.x, gy = GOAL.line * m - carrierFoe.y, gl = Math.hypot(gx, gy) || 1;
@@ -312,7 +316,10 @@ function defend(w: World, p: Player, owner: Player | null): Command {
     // Varmistava pelaaja asettuu laukauslinjalle
     return goTo(p, carrierFoe.x * 0.55, carrierFoe.y + (GOAL.line * m - carrierFoe.y) * 0.45, 2, 0.15, 0.8);
   }
-  const box = boxPlay(w, p, carrierFoe && (presser(w, p.team, carrierFoe) ?? humanIn(w, p.team)));
+  const head = carrierFoe && (presser(w, p.team, carrierFoe) ?? humanIn(w, p.team));
+  const plan = planDefend(w, p, !carrierFoe || planWaits(w, p.team, carrierFoe) ? [] : pack.length ? [...pack, ...closing(w, p.team, carrierFoe)] : head ? [head] : []);
+  if (plan) return plan;
+  const box = boxPlay(w, p, head);
   if (box) return box;
   // Muut: puolustusmuoto pallon mukaan ja lähin vastustaja vartioon maalin puolelta
   const fx = p.homeX * m, back = p.role === 'LD' || p.role === 'RD';
@@ -349,25 +356,28 @@ function cover(w: World, team: Team, foe: Player): Player | null {
   return pick;
 }
 
+/** Ohjattava pelaaja, jos hän on jo pallollisen kimpussa. */
+const closing = (w: World, team: Team, foe: Player) => { const me = humanIn(w, team); return me && dist(me, foe) < 3.5 ? [me] : []; };
 function presser(w: World, team: Team, foe: Player): Player | null { return pressers(w, team, foe, 1)[0] ?? null; }
 
 /** Montako pelaajaa hakee palloa. Äärimmäisellä tasolla tappiolla oleva vastustaja tulee kahdella, kahden maalin tappiolla tai viimeisessä erässä kolmella. */
 export function hunters(w: World, team: Team): number {
-  if (team !== 'away' || padOf(w, team) || w.autopilot || !levelOf(w).gang) return 1;
+  const n = w.plan[team] ? planHunters(w, team, w.ball) : 1;
+  if (team !== 'away' || padOf(w, team) || w.autopilot || !levelOf(w).gang) return n;
   const behind = w.score.home - w.score.away;
-  return behind <= 0 ? 1 : behind >= 2 || w.period >= MATCH.periods ? 3 : 2;
+  return behind <= 0 ? n : behind >= 2 || w.period >= MATCH.periods ? 3 : 2;
 }
 
 /** Pallollista lähimmät n karvaajaa parhaasta alkaen. */
 function pressers(w: World, team: Team, foe: Player, n: number): Player[] {
   const m = flip(team), me = humanIn(w, team);
-  if (me && dist(me, foe) < 3.5) return [];
+  if (me && dist(me, foe) < 3.5 && (n -= w.plan[team] ? 1 : n) <= 0) return [];
   const list: { p: Player; d: number }[] = [];
   for (const p of skaters(w, team)) {
     if (p === me || p.changing || p.down > 0) continue;
     const beaten = p.y * m < foe.y * m ? 2.5 : 0; // jäi pallollisen taakse
     // Taktiikassa 1 vastustajan päässä karvaa hyökkääjä, puolustajat pysyvät neliön pohjalla
-    const stay = w.defence[team] === 1 ? (foe.y * m < 0 && (p.role === 'LD' || p.role === 'RD') ? 5 : 0) - (w.players.indexOf(p) === w.box[team].head ? 1 : 0) : 0;
+    const stay = w.plan[team] ? planStay(w, p, foe) : w.defence[team] === 1 ? (foe.y * m < 0 && (p.role === 'LD' || p.role === 'RD') ? 5 : 0) - (w.players.indexOf(p) === w.box[team].head ? 1 : 0) : 0;
     list.push({ p, d: dist(p, foe) + beaten + p.stun * 4 + stay });
   }
   return list.sort((a, b) => a.d - b.d).slice(0, n).map((q) => q.p);
@@ -416,17 +426,17 @@ function hitIn(w: World, p: Player, t: number): Command {
 function passOption(w: World, p: Player, foes: Player[]) {
   const m = flip(p.team);
   let best = 1.6, pick: Player | null = null;
-  const build = opening(w, p.team);
+  const build = opening(w, p.team), style = planStyle(w, p.team);
   for (const q of skaters(w, p.team)) {
     const d = dist(p, q);
-    if (q === p || q.changing || q.down > 0 || d < 2.5 || d > (build ? 19 : 16)) continue;
+    if (q === p || q.changing || q.down > 0 || d < 2.5 || d > (build ? 19 : style ? style.reach : 16)) continue;
     // Avauksessa linja tarkistetaan siihen, missä juoksija on syötön tullessa, ja vaaditaan väljempi linja
     const t = build ? d / 24 : 0, at = { x: q.x + q.vx * t, y: q.y + q.vy * t };
     const safe = build ? safety(foes, w.ball, at) : 0;
     if (build ? safe < AI.build.lane : clearance(foes, w.ball, q) < 1) continue;
     const open = Math.min(3, ...foes.map((f) => dist(f, at)));
     const flee = build ? Math.max(0, ((q.vx * (q.x - p.x) + q.vy * (q.y - p.y)) / d) - 3) * AI.build.flee : 0; // karkuun juoksevalle vaikea syöttää
-    const score = open + (p.y * m - q.y * m) * 0.12 - Math.abs(d - 7) * (build ? 0.05 : 0.1) - flee + Math.min(1.5, safe) * AI.build.safe;
+    const score = open + (p.y * m - q.y * m) * 0.12 - Math.abs(d - 7) * (build ? 0.05 : 0.1) - flee + Math.min(1.5, safe) * AI.build.safe + (style ? Math.abs(q.x - p.x) * style.turn : 0);
     if (score > best) { best = score; pick = q; }
   }
   return pick && { mate: pick, score: best };
@@ -482,7 +492,7 @@ function carrier(w: World, p: Player): Command {
     }
   }
   if (a.think > 0 || p.swing || p.deke) return cmd;
-  a.think = AI.think * (p.team === 'away' ? levelOf(w).think : 1);
+  a.think = AI.think * (p.team === 'away' ? levelOf(w).think : 1) * (1 - EDGE.think * edge(p, READ));
   const r = random(w), d = Math.hypot(p.x, p.y - goal.y);
 
   // Alas syötetty pallo vapaana olevalle pakille: lämäri paikaltaan
@@ -500,15 +510,16 @@ function carrier(w: World, p: Player): Command {
     cmd.act = 'shoot';
     return cmd;
   }
+  const style = planStyle(w, p.team), long = AI.openRate * (style ? style.long : 1), eager = style ? style.pass : 1;
   // Avaus karkaavalle laiturille: kova maasyöttö vapaata linjaa, muuten pitkä ilmasyöttö
   const far = y > 1 ? runner(w, p.team) : null, away = far ? dist(p, far) : 0;
-  if (far && away > 12 && random(w) < AI.openRate && Math.min(...foes.map((f) => dist(f, far))) > 2.2) {
+  if (far && away > 12 && random(w) < long && Math.min(...foes.map((f) => dist(f, far))) > 2.2) {
     const free = safety(foes, w.ball, far) > 0.5;
     if (free || (away > 18 && Math.min(...foes.map((f) => dist(f, far))) > 4)) { cmd.act = free ? 'passLow' : 'passHigh'; cmd.aim = unit({ x: far.x - w.ball.x, y: far.y - w.ball.y }); return cmd; }
   }
   // Keskialueelta juoksuun lähteneelle laiturille
   const deep = midRunner(w, p.team), reach = deep ? dist(p, deep) : 0, room = deep ? Math.min(...foes.map((f) => dist(f, deep))) : 0;
-  if (deep && reach > 6 && room > 1.8 && random(w) < AI.openRate) {
+  if (deep && reach > 6 && room > 1.8 && random(w) < long) {
     const free = safety(foes, w.ball, deep) > 0.5;
     if (free || (reach > 9 && room > 3)) { cmd.act = free ? 'passLow' : 'passHigh'; cmd.aim = unit({ x: deep.x - w.ball.x, y: deep.y - w.ball.y }); return cmd; }
   }
@@ -522,7 +533,7 @@ function carrier(w: World, p: Player): Command {
   const option = passOption(w, p, foes), q = random(w), pressed = near < 1.9;
   const toMate = option && { x: option.mate.x - p.x, y: option.mate.y - p.y };
   const build = opening(w, p.team), rate = build ? AI.build : { ...AI.pass, ahead: 0 }; // avauksessa pallo liikkuu nopeammin kolmiossa
-  if (toMate && q < (pressed ? rate.pressed : build && near < 3.4 ? rate.ahead : a.held > 1.4 ? rate.held : rate.free)) { cmd.act = 'passLow'; cmd.aim = unit(toMate); return cmd; }
+  if (toMate && q < (pressed ? rate.pressed : build && near < 3.4 ? rate.ahead : a.held > 1.4 ? rate.held * eager : rate.free * eager)) { cmd.act = 'passLow'; cmd.aim = unit(toMate); return cmd; }
   if (ahead < 2.1 && p.dekeWait <= 0 && p.energy > 0.2 && random(w) < 0.22) { cmd.act = 'deke'; return cmd; }
   // Ahtaalla omassa päässä: purku pitkällä pallolla, tai laitaa pitkin maalin takaa
   if (pressed && y > 5 && random(w) < 0.2) {

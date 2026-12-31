@@ -118,3 +118,13 @@ test('palvelin: jakaa vain pelin tiedostot ja hyväksyy vain oman sivun yhteydet
     await new Promise((ok) => setTimeout(ok, 1500)); assert.ok(states > 40, `tilanteita ${states}`); a.close(); b.close();
   } finally { p.kill(); }
 });
+
+test('taktiikat: kumpikin valitsee salassa ja vaihtaa tauolla', () => {
+  const r = room(), a = client(r, 'A'), b = client(r, 'B'), plan = (t: 'home' | 'away') => { const p = r.duel!.world.plan[t]; return p && `${p.attack}+${p.defence}`; };
+  a.send({ t: 'plan', plan: { attack: 'wide', defence: '122' } }); ok(a); b.send({ t: 'plan', plan: { attack: 'overload', defence: '221' } }); assert.equal(b.last('lobby')!.foe.ok, true, 'oma valinta ei peru kuittausta'); ok(b);
+  assert.deepEqual([plan('home'), plan('away')], ['wide+122', 'overload+221']); go(r, 1);
+  for (const c of [a, b]) for (const word of ['"plan"', '"attack"', 'overload', '"221"', '"122"']) assert.equal(JSON.stringify(c.got).includes(word), false, `toisen taktiikka ei vuoda: ${word}`);
+  b.send({ t: 'plan', plan: { attack: 'x', defence: 7 } }); r.duel!.world.breakTime = 2; for (const c of [a, b]) c.send({ t: 'ready' });
+  assert.deepEqual([r.duel!.world.period, plan('home'), plan('away')], [2, 'wide+122', 'rotate+212'], 'viallinen valinta on perustaktiikka');
+  a.send({ t: 'plan', plan: null }); r.duel!.world.breakTime = 2; for (const c of [a, b]) c.send({ t: 'ready' }); assert.deepEqual([r.duel!.world.period, plan('home')], [3, null], 'ilman kuvioita');
+});

@@ -25,12 +25,13 @@ test('rikkeiden ja jäähyjen herkkyys: normaali ei muuta peliä, pois poistaa, 
 });
 
 test('kaksinpelin oletus on Vähän ja muiden Normaali', () => {
-  const s = cleanStore({}); assert.deepEqual([s.foul, s.strict, s.duoFoul, s.duoStrict], ['normal', 'normal', 'low', 'low']);
+  const s = cleanStore({}); assert.deepEqual([s.foul, s.strict, s.duoFoul, s.duoStrict], ['low', 'low', 'low', 'low']);
   assert.equal(cleanStore({ duoFoul: 'high' }).duoFoul, 'high');
 });
 
 test('herkkyys tallentuu, vialliset ja puuttuvat ovat normaaleja', () => {
   const s = cleanStore({ foul: 'high', strict: 'off', speed: 'hard', mate: 3 }); assert.deepEqual([s.foul, s.strict, s.speed, s.mate], ['high', 'off', 'hard', 3]);
-  const d = cleanStore({ foul: 'x', strict: 7, speed: 'extreme', mate: 99 }); assert.deepEqual([d.foul, d.strict, d.speed, d.mate], ['normal', 'normal', 'normal', -1]);
+  const o = cleanStore({ version: 2, foul: 'normal', strict: 'high' }), n = cleanStore({ version: 3, foul: 'normal' }); assert.deepEqual([o.foul, o.strict, n.foul, o.version], ['low', 'high', 'normal', 4], 'vanha oletus vaihtuu kerran');
+  const d = cleanStore({ foul: 'x', strict: 7, speed: 'extreme', mate: 99 }); assert.deepEqual([d.foul, d.strict, d.speed, d.mate], ['low', 'low', 'normal', -1]);
   assert.deepEqual(calls('normal', 'normal'), { foul: 1, strict: 1 }); assert.deepEqual(FOULS.map((f) => f.value), PENALTIES.map((f) => f.value));
 });

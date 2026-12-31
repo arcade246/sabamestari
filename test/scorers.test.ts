@@ -22,8 +22,8 @@ test('pörssin maalit täsmäävät otteluihin kaikissa muodoissa, myös simuloi
     while (myGame(s)) { if (seed % 2) simulateMine(s); else recordGame(s, 4, 1); s = cleanSeason(JSON.parse(JSON.stringify(s)))!; }
     assert.notEqual(s.winner, null); const all = formatOf(s).kind === 'cup';
     s.teams.forEach((_, t) => {
-      const rows = scorers(s, t); assert.equal(rows.length, 11); assert.equal(sum(rows.map((q) => q.goals)), goalsOf(s, t, all));
-      assert.ok(sum(rows.map((q) => q.assists)) <= sum(rows.map((q) => q.goals))); assert.equal(new Set(rows.map((q) => q.games)).size, 1);
+      const rows = scorers(s, t); assert.equal(rows.length, t ? 11 : 13); assert.equal(sum(rows.map((q) => q.goals)), goalsOf(s, t, all));
+      assert.ok(sum(rows.map((q) => q.assists)) <= sum(rows.map((q) => q.goals))); assert.equal(new Set(rows.filter((q) => q.slot < 11).map((q) => q.games)).size, 1);
     });
     const list = scorers(s); assert.ok(list.every((q, i) => !i || list[i - 1].points >= q.points)); assert.equal(s.since, 0);
   }
@@ -36,7 +36,7 @@ test('pelatun ottelun tekijät tulevat pelistä', () => {
   assert.equal(starsOf(s, 0)[0], 3, 'oman joukkueen paras on simuloinnin tähti');
 });
 
-test('oman ottelun simulointi: voitto 15-35 % vastustajan mukaan, sarjassa tasapeli 20 %, pudotuspelissä ei koskaan', () => {
+test('oman ottelun simulointi: voitto tähtien eron mukaan, sarjassa tasapeli 20 %, pudotuspelissä ei koskaan', () => {
   const seen = new Map<number, number[]>(), ko: number[] = [], total: number[] = []; let draws = 0, n = 0;
   for (let k = 1; k <= 6000; k++) {
     const s = createSeason('sarja12', 'normal', 2, k * 101), g = myGame(s)!, id = s.teams[opponentOf(g)], f = simulateMine(s)!, d = f.a === 0 ? f.ga! - f.gb! : f.gb! - f.ga!;
@@ -44,9 +44,10 @@ test('oman ottelun simulointi: voitto 15-35 % vastustajan mukaan, sarjassa tasap
     if (k % 3 === 0) { const c = createSeason('cup16', 'normal', 2, k * 77), q = simulateMine(c)!; assert.notEqual(q.ga, q.gb); ko.push((q.a === 0) === (q.ga! > q.gb!) ? 1 : 0); }
   }
   const all = mean([...seen.values()].flat()); console.log('simuloitu voitto', all.toFixed(3), 'tasan', (draws / n).toFixed(3), 'pudotuspeli', mean(ko).toFixed(3), 'maaleja', mean(total).toFixed(2), '±', sd(total).toFixed(2), 'paras/heikoin', mean(seen.get(0)!).toFixed(2), mean(seen.get(14)!).toFixed(2));
-  assert.ok(Math.abs(all - 0.25) < 0.025); assert.ok(Math.abs(draws / n - 0.2) < 0.02); assert.ok(Math.abs(mean(ko) - 0.25) < 0.04);
-  assert.ok(mean(seen.get(14)!) - mean(seen.get(0)!) > 0.1);
-  const s = createSeason('sarja12', 'normal', 2, 1), g = myGame(s)!; for (const [i, p] of [[0, 0.15], [14, 0.35]]) { s.teams[opponentOf(g)] = i; assert.ok(Math.abs(winChance(s, g) - p) < 1e-9, RIVALS[i].name); }
+  assert.ok(all > 0.48 && all < 0.6); assert.ok(Math.abs(draws / n - 0.2) < 0.02); assert.ok(Math.abs(mean(ko) - all - 0.1) < 0.04);
+  assert.ok(mean(seen.get(14)!) - mean(seen.get(0)!) > 0.3);
+  const s = createSeason('sarja12', 'normal', 2, 1), g = myGame(s)!; for (const [i, p] of [[0, 0.27], [14, 0.72]]) { s.teams[opponentOf(g)] = i; assert.ok(Math.abs(winChance(s, g) - p) < 0.01, RIVALS[i].name); }
+  const was = winChance(s, g); s.squad.form.fill(1); assert.ok(winChance(s, g) > was, 'vire auttaa');
   const a = createSeason('sarja6', 'normal', 2, 9), b = cleanSeason(JSON.parse(JSON.stringify(a)))!; simulateMine(a); simulateMine(b); assert.deepEqual(a, b, 'sivun päivitys ei anna uutta arvontaa');
 });
 

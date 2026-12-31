@@ -6,7 +6,7 @@ export type PadAction = Action | 'alt';
 export type Raw = { id: string; mapping: string; buttons: readonly { pressed: boolean; value: number }[]; axes: readonly number[] };
 export type Layout = 'full' | 'two';
 /** Kullakin toiminnolla on yksi tai useampi lähde: b3 = nappi, a1- = akseli, h9u = ristiohjain yhtenä akselina. */
-export type PadSetup = { layout: Layout; dead: number; binds: Record<PadAction, string[]> };
+export type PadSetup = { layout: Layout; kind: PadKind | 'auto'; dead: number; binds: Record<PadAction, string[]> };
 
 export const PAD = { tap: 0.25, press: 0.5, snap: 0.18, still: 0.04, far: 0.6, first: 0.38, again: 0.13 }; // kaksoisnäpäys (s), painettu, suunnan suoristus, tärinän raja, asetuksessa vaadittu liike, valikon toisto (s)
 export const DEADS = [{ value: 12, name: 'Herkkä' }, { value: 22, name: 'Normaali' }, { value: 35, name: 'Jäykkä' }];
@@ -18,19 +18,29 @@ export const padActions = (layout: Layout): { id: PadAction; name: string }[] =>
 
 /** Valmistaja ja malli tunnisteesta, esimerkiksi 2dc8. Chrome ja Firefox kirjoittavat sen eri tavoin. */
 export const vendor = (id: string) => (id.match(/Vendor:\s*([0-9a-f]{4})/i)?.[1] ?? id.match(/^([0-9a-f]{4})-[0-9a-f]{4}-/i)?.[1] ?? '').toLowerCase();
-export const padName = (id: string) => id.replace(/\s*\([^)]*(?:STANDARD GAMEPAD|Vendor:)[^)]*\)\s*/gi, '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').trim() || 'Peliohjain';
 const is8bitdo = (id: string) => vendor(id) === '2dc8' || /8bitdo/i.test(id);
 
-export function defaultSetup(p: { id: string; mapping: string }, layout: Layout = 'full'): PadSetup {
-  const std = p.mapping === 'standard', bit = !std && is8bitdo(p.id);
+/** Ohjaimen malli: määrää nappien nimet ja tuntemattoman ohjaimen oletusnapit. auto = tunnisteen mukaan. */
+export type PadKind = 'xbox' | 'ps' | 'usb';
+export const PAD_KINDS: { value: PadKind | 'auto'; name: string }[] = [{ value: 'auto', name: 'Automaattinen' }, { value: 'xbox', name: 'Xbox' }, { value: 'ps', name: 'PlayStation' }, { value: 'usb', name: 'USB / muu' }];
+type Known = { id: string; mapping: string };
+export function padKind(p: Known, chosen: PadKind | 'auto' = 'auto'): PadKind {
+  if (chosen !== 'auto') return chosen;
+  return vendor(p.id) === '054c' || /playstation|dualshock|dualsense|wireless controller/i.test(p.id.replace(/xbox wireless controller/i, '')) ? 'ps' : p.mapping === 'standard' ? 'xbox' : 'usb';
+}
+export const kindName = (k: PadKind) => ({ xbox: 'Xbox-ohjain', ps: 'PlayStation-ohjain', usb: 'USB-ohjain' })[k];
+
+export function defaultSetup(p: Known, layout: Layout = 'full', kind: PadKind | 'auto' = 'auto'): PadSetup {
+  const std = p.mapping === 'standard', bit = !std && kind === 'auto' && is8bitdo(p.id), xbox = !std && kind === 'xbox';
   const dirs = std ? { up: ['b12'], down: ['b13'], left: ['b14'], right: ['b15'] } : { up: [], down: [], left: [], right: [] }; // muilla suunnat tulevat tatista ja ristiohjaimen akselista
   // Alin nappi syöttää, vasen nostaa, oikea vetää. Ylin on harhautuksen varanappi ohjaimissa, joiden liipaisimista ei ole varmuutta
   const binds: Record<PadAction, string[]> = std ? { ...dirs, pass: ['b0'], lob: ['b2'], shoot: ['b1'], deke: ['b6'], sprint: ['b7', 'b5'], change: ['b4'], pause: ['b9'], alt: [] }
     : bit ? { ...dirs, pass: ['b1'], lob: ['b4'], shoot: ['b0'], deke: ['b8', 'b3'], sprint: ['b7', 'b9'], change: ['b6'], pause: ['b11'], alt: [] }
-      : { ...dirs, pass: ['b1'], lob: ['b0'], shoot: ['b2'], deke: ['b6', 'b3'], sprint: ['b5', 'b7'], change: ['b4'], pause: ['b9'], alt: [] };
+      : xbox ? { ...dirs, pass: ['b0'], lob: ['b2'], shoot: ['b1'], deke: ['b3'], sprint: ['b5'], change: ['b4'], pause: ['b7'], alt: [] }
+        : { ...dirs, pass: ['b1'], lob: ['b0'], shoot: ['b2'], deke: ['b6', 'b3'], sprint: ['b5', 'b7'], change: ['b4'], pause: ['b9'], alt: [] };
   // Kaksi nappia: B syöttää ja A vetää, Select on toinen taso
-  if (layout === 'two') Object.assign(binds, { lob: [], deke: [], sprint: [], change: [], alt: [std ? 'b8' : bit ? 'b10' : 'b8'] });
-  return { layout, dead: 22, binds };
+  if (layout === 'two') Object.assign(binds, { lob: [], deke: [], sprint: [], change: [], alt: [bit ? 'b10' : xbox ? 'b6' : 'b8'] });
+  return { layout, kind, dead: 22, binds };
 }
 
 const BIND = /^(?:b\d{1,2}|a\d{1,2}[+-]|h\d{1,2}[udlr])$/;
@@ -40,7 +50,7 @@ export function cleanPads(v: unknown): Record<string, PadSetup> {
   for (const [id, s] of Object.entries(v as Record<string, Partial<PadSetup> | null>).slice(-12)) {
     if (!s || typeof s !== 'object' || !s.binds || typeof s.binds !== 'object') continue;
     const b = s.binds as Record<string, unknown>;
-    out[id] = { layout: s.layout === 'two' ? 'two' : 'full', dead: DEADS.some((d) => d.value === s.dead) ? s.dead! : 22,
+    out[id] = { layout: s.layout === 'two' ? 'two' : 'full', kind: PAD_KINDS.some((k) => k.value === s.kind) ? s.kind! : 'auto', dead: DEADS.some((d) => d.value === s.dead) ? s.dead! : 22,
       binds: Object.fromEntries(ALL.map((a) => [a, Array.isArray(b[a]) ? (b[a] as unknown[]).filter((k): k is string => typeof k === 'string' && BIND.test(k)).slice(0, 4) : []])) as PadSetup['binds'] };
   }
   return out;
@@ -130,17 +140,21 @@ export function bindPad(s: PadSetup, action: PadAction, bind: string) {
 }
 
 const STD = ['A (alhaalla)', 'B (oikealla)', 'X (vasemmalla)', 'Y (ylhäällä)', 'LB', 'RB', 'LT', 'RT', 'Back / Select', 'Start', 'Vasen tatti', 'Oikea tatti', 'Risti ↑', 'Risti ↓', 'Risti ←', 'Risti →', 'Koti'];
+const PS = ['✕ (alhaalla)', '◯ (oikealla)', '□ (vasemmalla)', '△ (ylhäällä)', 'L1', 'R1', 'L2', 'R2', 'Share', 'Options', 'L3', 'R3', 'Risti ↑', 'Risti ↓', 'Risti ←', 'Risti →', 'PS', 'Kosketuslevy'];
+// Samat ohjaimet silloin, kun selain ei tunnista nappijärjestystä
+const PS_RAW = [PS[2], PS[0], PS[1], PS[3], ...PS.slice(4, 12), 'PS', 'Kosketuslevy'], XBOX_RAW = [...STD.slice(0, 6), 'Back / Select', 'Start', 'Vasen tatti', 'Oikea tatti'];
 const BIT = ['A (oikealla)', 'B (alhaalla)', '', 'X (ylhäällä)', 'Y (vasemmalla)', '', 'L', 'R', 'L2', 'R2', 'Select', 'Start'];
-export function bindName(p: { id: string; mapping: string }, bind: string): string {
-  const n = Number(bind.slice(1).replace(/\D/g, ''));
-  if (bind[0] === 'b') return (p.mapping === 'standard' ? STD[n] : is8bitdo(p.id) ? BIT[n] : '') || `Nappi ${n + 1}`;
+export function bindName(p: Known, bind: string, chosen: PadKind | 'auto' = 'auto'): string {
+  const n = Number(bind.slice(1).replace(/\D/g, '')), std = p.mapping === 'standard', kind = padKind(p, chosen);
+  const names = kind === 'ps' ? (std ? PS : PS_RAW) : kind === 'xbox' ? (std ? STD : XBOX_RAW) : chosen === 'auto' && is8bitdo(p.id) ? BIT : std ? STD.map((q, i) => (i > 11 && i < 16 ? q : '')) : [];
+  if (bind[0] === 'b') return names[n] || `Nappi ${n + 1}`;
   if (bind[0] === 'h') return `Risti ${{ u: '↑', d: '↓', l: '←', r: '→' }[bind.slice(-1)]}`;
   const plus = bind.endsWith('+');
   return n === 0 ? `Tatti ${plus ? '→' : '←'}` : n === 1 ? `Tatti ${plus ? '↓' : '↑'}` : `Akseli ${n + 1}${plus ? '+' : '-'}`;
 }
 /** Napin lyhyt nimi pelin ohjeisiin: A, LT, SELECT + A. */
 export function padKey(p: { id: string; mapping: string }, s: PadSetup, action: PadAction): string {
-  const name = (a: PadAction) => (s.binds[a][0] ? bindName(p, s.binds[a][0]).replace(/\s*\(.*\)|^Back \/ /g, '') : '');
+  const name = (a: PadAction) => (s.binds[a][0] ? bindName(p, s.binds[a][0], s.kind).replace(/\s*\(.*\)|^Back \/ /g, '') : '');
   const base = ({ lob: 'pass', deke: 'shoot', change: 'pause' } as Partial<Record<PadAction, PadAction>>)[action];
   return (name(action) || (base && s.binds.alt.length ? `${name('alt')} + ${name(base)}` : '-')).toUpperCase();
 }

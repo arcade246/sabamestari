@@ -1,10 +1,12 @@
 // Harjoittelu: samaa erikoistilannetta toistetaan sarjana. Joka toisto alkaa valmiista asetelmasta ja päättyy tulokseen.
 import { GOAL } from './config.ts';
+import { ROAM, startRoam } from './roam.ts';
 import { DT, HITIN, MATCH, newGame, startRestart, startSolo, step, type Input, type Stat, type Team, type World } from './sim.ts';
 
-export type DrillKind = 'draw' | 'in' | 'free' | 'solo';
-export type DrillSetup = { kind: DrillKind; corner: number; mixed: boolean; total: number }; // corner 0 = vuorotellen, mixed = vaparit arvotussa järjestyksessä
+export type DrillKind = 'draw' | 'in' | 'free' | 'solo' | 'roam';
+export type DrillSetup = { kind: DrillKind; corner: number; mixed: boolean; total: number; men: number; flip: number }; // flip = suunnan vaihtumisen aika vapaassa harjoituksessa (s, 0 = ei), men = omia pelaajia vapaassa harjoituksessa, corner 0 = vuorotellen, mixed = vaparit arvotussa järjestyksessä
 export const DRILLS: { kind: DrillKind; name: string; one: string; info: string }[] = [
+  { kind: 'roam', name: 'Vapaa harjoitus', one: 'Vapaa harjoitus', info: 'Syöttöjä ja laukauksia 1-3 omalla pelaajalla. Nuoli näyttää suunnan, joka vaihtuu maalista ja torjunnasta.' },
   { kind: 'draw', name: 'Keskialoitukset', one: 'Aloitus', info: 'Valitse suunta ja paina pillistä. Tulos on voitetut aloitukset.' },
   { kind: 'in', name: 'Sisäänlyönnit', one: 'Sisäänlyönti', info: 'Lyö sisään valitusta kulmapisteestä ja hae maalia.' },
   { kind: 'solo', name: 'Rangaistuslaukaukset', one: 'Rangaistuslaukaus', info: 'Yksin maalivahtia vastaan keskipisteestä. Pallon pitää edetä koko ajan, eikä riporia pelata.' },
@@ -38,7 +40,7 @@ function shuffled<T>(list: T[], random: () => number): T[] {
 }
 /** Sarjan paikat. Joka toinen kierros vapareita on peilikuva, joten molemmat puolet tulevat harjoiteltua. */
 export function drillSpots(s: DrillSetup, random: () => number = Math.random): { x: number; y: number }[] {
-  if (s.kind === 'draw' || s.kind === 'solo') return [];
+  if (s.kind === 'roam' || s.kind === 'draw' || s.kind === 'solo') return [];
   if (s.kind === 'in') return Array.from({ length: s.total }, (_, i) => CORNERS[s.corner ? s.corner - 1 : i % CORNERS.length]);
   const out: { x: number; y: number }[] = [];
   for (let round = 0; out.length < s.total; round++) {
@@ -50,6 +52,7 @@ export function drillSpots(s: DrillSetup, random: () => number = Math.random): {
 
 export function createDrill(w: World, setup: DrillSetup, options: Drill['options'] = {}, random?: () => number): Drill {
   const d: Drill = { setup, options, spots: drillSpots(setup, random), n: 0, stage: 'play', t: 0, against: 0, start: { shots: 0, onGoal: 0 }, result: null, results: [], score: { home: 0, away: 0 } };
+  if (setup.kind === 'roam') { newGame(w, false, options); w.drill = true; startRoam(w, setup.men, setup.flip); return d; }
   newGame(w, true, options);
   nextRep(w, d, { x: 0, y: 0, sprint: false });
   return d;
@@ -57,7 +60,7 @@ export function createDrill(w: World, setup: DrillSetup, options: Drill['options
 
 /** Uusi toisto puhtaalta pöydältä: energiat täynnä, ei jäähyjä, pelaajat valmiina paikoillaan. */
 function nextRep(w: World, d: Drill, input: Input) {
-  const keep = { shots: w.shots, onGoal: w.onGoal, stats: w.stats as Record<Team, Record<number, Stat>> };
+  const keep = { drill: true, shots: w.shots, onGoal: w.onGoal, stats: w.stats as Record<Team, Record<number, Stat>> };
   newGame(w, true, d.options);
   Object.assign(w, keep);
   const spot = d.spots[d.n++];
@@ -99,6 +102,7 @@ function outcome(w: World, d: Drill): Outcome | null {
 /** Yksi askel harjoitusta. Peli jatkuu tuloksen näytön ajan, sitten alkaa seuraava toisto. */
 export function stepDrill(w: World, d: Drill, input: Input) {
   if (d.stage === 'done') return;
+  if (d.setup.kind === 'roam') { step(w, input); d.score = w.score; return; } // jatkuu, kunnes pelaaja lopettaa
   w.clock = MATCH.length; // kello ei käy
   if (w.restart?.stage === 'ready' && w.restart.team === 'home' && d.stage === 'play') w.restart.t = 0; // ei aikarajaa
   step(w, input);
@@ -117,7 +121,7 @@ export function stepDrill(w: World, d: Drill, input: Input) {
 }
 
 export const isDone = (d: Drill) => d.stage === 'done';
-export const drillName = (d: Drill) => `${DRILLS.find((k) => k.kind === d.setup.kind)!.one} ${d.n}/${d.setup.total}`;
+export const drillName = (d: Drill) => d.setup.kind === 'roam' ? 'Vapaa harjoitus' : `${DRILLS.find((k) => k.kind === d.setup.kind)!.one} ${d.n}/${d.setup.total}`;
 export const VERDICTS: Record<Outcome, string> = { goal: 'MAALI!', save: 'TORJUTTU', miss: 'EI MAALIA', lost: 'PALLO MENETETTY', kept: 'EI VETOA', halt: 'PALLO EI EDENNYT', won: 'ALOITUS VOITETTU!', beaten: 'VASTUSTAJA VEI ALOITUKSEN' };
 /** Sarjan yhteenveto tulosnäyttöön. */
 export function summary(d: Drill): { head: string; text: string } {
@@ -128,5 +132,5 @@ export function summary(d: Drill): { head: string; text: string } {
 }
 export function cleanDrill(v: unknown): DrillSetup {
   const s = (typeof v === 'object' && v ? v : {}) as Partial<DrillSetup>;
-  return { kind: DRILLS.some((k) => k.kind === s.kind) ? s.kind! : 'free', corner: [0, 1, 2, 3, 4].includes(s.corner!) ? s.corner! : 0, mixed: s.mixed === true, total: TOTALS.includes(s.total!) ? s.total! : 10 };
+  return { kind: DRILLS.some((k) => k.kind === s.kind) ? s.kind! : 'free', corner: [0, 1, 2, 3, 4].includes(s.corner!) ? s.corner! : 0, mixed: s.mixed === true, total: TOTALS.includes(s.total!) ? s.total! : 10, men: [1, 2, 3].includes(s.men!) ? s.men! : 3, flip: ROAM.flips.includes(s.flip!) ? s.flip! : 10 };
 }

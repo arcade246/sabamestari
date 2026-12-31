@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, newGame, defaultRules, step, startRestart, type Input, type Team } from '../src/sim.ts';
+import { emptyStat, createWorld, newGame, defaultRules, step, startRestart, type Input, type Team } from '../src/sim.ts';
 import { KEEPER_CARD, addMatch, cleanRoster, defaultRoster, setNumber } from '../src/players.ts';
 import { cleanStore } from '../src/store.ts';
 import { RIVALS } from '../src/teams.ts';
@@ -47,6 +47,7 @@ test('ottelun tilastot täsmäävät tuloksiin ja siirtyvät kortteihin', () => 
     for (const team of ['home', 'away'] as Team[]) {
       const st = Object.values(w.stats[team]);
       assert.equal(sum(st, 'goals'), w.score[team]); assert.equal(sum(st, 'shots'), w.onGoal[team]);
+      const foe = team === 'home' ? 'away' : 'home', g = w.stats[team][w.players[KEEPER_CARD + (team === 'home' ? 0 : 6)].number]; assert.deepEqual([g?.conceded ?? 0, (g?.saves ?? 0) + (g?.conceded ?? 0)], [w.score[foe], w.onGoal[foe]], 'maalivahdin torjunnat ja päästetyt');
       assert.ok(w.onGoal[team] >= w.score[team] && st.every((s) => s.shots >= s.goals));
       assert.ok(Object.keys(w.stats[team]).every((n) => cards[team].some((c) => c.number === Number(n))));
       addMatch(cards[team], w, team);
@@ -71,7 +72,7 @@ test('syöttö ja maali kirjataan oikeille, torjuttu laukaus lasketaan kerran', 
   for (let k = 0; k < 12; k++) step(w, { ...idle, y: -1, shoot: true });
   for (let k = 0; k < 60 && w.goalTimer <= 0; k++) step(w, { ...idle, y: -1 });
   assert.deepEqual(w.goal, { team: 'home', by: scorer.number, assist: passer.number });
-  assert.deepEqual(w.stats.home[scorer.number], { goals: 1, assists: 0, shots: 1, penalties: 0 });
+  assert.deepEqual(w.stats.home[scorer.number], { ...emptyStat(), goals: 1, shots: 1 });
   assert.equal(w.onGoal.home, 1);
   startRestart(w, 'home', 5, 0, null, 'free'); assert.deepEqual(w.chain.home, []);
 });
@@ -81,22 +82,24 @@ test('mainokset ovat pois ja lukittu, vaikka vanha tallennus sanoisi muuta', asy
   assert.equal(ADS, false); assert.equal(cleanStore({}).ads, false); assert.equal(cleanStore({ ads: true }).ads, false);
 });
 
-test('oma joukkue arvotaan sadan pelaajan listalta', async () => {
+test('oma joukkue arvotaan kahdensadan pelaajan listalta', async () => {
   const { POOL, drawNames } = await import('../src/players.ts');
-  assert.equal(POOL.length, 100); assert.equal(new Set(POOL).size, 100); assert.equal(new Set(POOL.map((n) => n.split(' ').at(-1))).size, 100, 'eri sukunimet tulostauluun');
+  assert.equal(POOL.length, 200); assert.equal(new Set(POOL).size, 200); assert.equal(new Set(POOL.map((n) => n.split(' ').at(-1))).size, 200, 'eri sukunimet tulostauluun');
   const rivals = new Set(RIVALS.flatMap((_, i) => defaultRoster(i).map((c) => c.name)));
   for (const n of POOL) { assert.ok(/^\S+ \S+$/.test(n) && n.length <= 22, n); assert.ok(!rivals.has(n), n); }
   const seen = new Set<string>();
-  for (let k = 0; k < 300; k++) { const r = drawNames(); assert.equal(new Set(r).size, 11); r.forEach((n) => seen.add(n)); }
-  assert.equal(seen.size, 100, 'kaikki voivat tulla'); assert.equal(drawNames(() => 0.999999).length, 11);
+  for (let k = 0; k < 300; k++) { const r = drawNames(); assert.equal(new Set(r).size, 13); r.forEach((n) => seen.add(n)); }
+  assert.equal(seen.size, 200, 'kaikki voivat tulla'); assert.equal(drawNames(() => 0.999999).length, 13);
 });
 
 test('ensimmäinen käynnistys: uusi pelaaja valitsee joukkueen, vanha tallennus säilyy', async () => {
-  const { STARTERS } = await import('../src/teams.ts');
-  assert.equal(new Set(STARTERS.map((s) => s.kit.pattern)).size, 4); assert.equal(new Set(STARTERS.map((s) => s.kit.jersey)).size, 4);
+  const { PRESETS, drawLooks } = await import('../src/teams.ts'), looks = new Set<string>();
+  assert.equal(PRESETS.length, 20); assert.equal(new Set(PRESETS.map((p) => p.name)).size, 20);
+  for (let k = 0; k < 500; k++) { const l = drawLooks(); assert.equal(new Set(l.map((s) => s.kit.pattern)).size, 4); assert.equal(new Set(l.map((s) => s.kit.jersey)).size, 4); l.forEach((a) => looks.add(a.name)); }
+  assert.equal(looks.size, 20, 'jokainen asu voi tulla');
   assert.equal(cleanStore({}).setup, false); assert.equal(cleanStore({}).stats, true); assert.equal(cleanStore({ stats: false }).stats, false);
   assert.equal(cleanStore({ level: 'easy' }).setup, false); assert.equal(cleanStore({ setup: true }).setup, true);
-  assert.equal(cleanStore({ name: 'Omat' }).setup, true); assert.equal(cleanStore({ kit: STARTERS[1].kit }).setup, true);
+  assert.equal(cleanStore({ name: 'Omat' }).setup, true); assert.equal(cleanStore({ kit: PRESETS[1].kit }).setup, true);
   const roster = defaultRoster(-1); roster[0].games = 1; assert.equal(cleanStore({ roster }).setup, true);
   assert.deepEqual(cleanStore(JSON.parse(JSON.stringify(cleanStore({})))), cleanStore({}));
 });

@@ -1,9 +1,10 @@
 // Kaksinpeli: kaksi ihmistä samassa ottelussa. Ei tiedä verkosta mitään, joten sama toimii palvelimella ja testeissä.
 import { DT, QUICK, defaultRules, newGame, createWorld, nextPeriod, skipToDraw, step, type Input, type Level, type Pad, type Player, type Rules, type Team, type World } from './sim.ts';
+import { setPlan, type Plan } from './plans.ts';
 import { REPLAY } from './replay.ts';
 import { awayKit, type Kit } from './teams.ts';
 
-export type Side = { name: string; kit: Kit; numbers: number[]; autoLines: boolean };
+export type Side = { name: string; kit: Kit; numbers: number[]; autoLines: boolean; plan?: Plan | null }; // plan = taktiikka, ilman sitä ei kuvioita
 /** level muuttaa vain pelin nopeutta, slow = maalin hidastus prosentteina (0 = ei hidastusta). */
 export type DuelSetup = { level: Level; rules: Rules; slow: number; fast: boolean; extra: boolean }; // extra = tasapelistä jatkoaika ja rangaistuslaukaukset
 export type Duel = {
@@ -28,7 +29,7 @@ export function createDuel(home: Side, away: Side, setup: Partial<DuelSetup> = {
 function startMatch(d: Duel) {
   const { home, away } = d.sides;
   d.world.autopilot = false; d.world.autoLines = home.autoLines; d.world.shotSpeed = d.setup.fast ? QUICK.speed : 1;
-  newGame(d.world, true, { level: d.setup.level, rules: d.setup.rules, knockout: d.setup.extra, numbers: { home: home.numbers, away: away.numbers }, guest: { autoLines: away.autoLines } });
+  newGame(d.world, true, { level: d.setup.level, rules: d.setup.rules, knockout: d.setup.extra, numbers: { home: home.numbers, away: away.numbers }, guest: { autoLines: away.autoLines }, plans: { home: home.plan ?? null, away: away.plan ?? null } });
   d.paused = null; d.ready = both(false); d.watching = both(false); d.skipped = both(false); d.seenGoal = -1;
 }
 
@@ -59,7 +60,9 @@ export function readyDuel(d: Duel, team: Team) {
   if (w.breakTime <= 0 && !w.over) return;
   d.ready[team] = true;
   if (!TEAMS.every((t) => d.ready[t])) return;
-  if (w.over) startMatch(d); else { d.ready = both(false); nextPeriod(w); }
+  if (w.over) { startMatch(d); return; }
+  for (const t of TEAMS) setPlan(w, t, d.sides[t].plan ?? null); // tauolla vaihdetut taktiikat
+  d.ready = both(false); nextPeriod(w);
 }
 /** Yhteys katkesi tai palasi. Paluun jälkeen peli jää tauolle, jotta kumpikin ehtii mukaan. */
 export function leaveDuel(d: Duel, team: Team) { d.gone[team] = true; }
@@ -90,9 +93,10 @@ export function turnWorld(w: World): World {
   const r = w.restart, s = w.setPlay, d = w.draw, b = w.ball;
   return { ...w, ...turnPad(w.guest ?? w), guest: turnPad(w),
     players: [...w.players.slice(6), ...w.players.slice(0, 6)].map(turnPlayer), bench: swap(w.bench), score: swap(w.score), shots: swap(w.shots), onGoal: swap(w.onGoal), stats: swap(w.stats), fouls: swap(w.fouls), shootout: w.shootout && { ...w.shootout, turn: foe(w.shootout.turn), order: swap(w.shootout.order), kicks: swap(w.shootout.kicks), winner: w.shootout.winner && foe(w.shootout.winner) }, solo: w.solo && { ...w.solo, team: foe(w.solo.team), slot: slot(w.solo.slot) }, gab: { ...w.gab, now: w.gab.now && { ...w.gab.now, slot: slot(w.gab.now.slot) } },
-    chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
+    chain: swap(w.chain), pair: swap(w.pair), tactic: swap(w.tactic), plan: swap(w.plan), defence: swap(w.defence), open: swap(w.open), box: swap(w.box),
     ball: { ...at(b), vx: -b.vx, vy: -b.vy, last: foe(b.last), owner: slot(b.owner), shot: b.shot && { ...b.shot, team: foe(b.shot.team) } },
     ref: { ...at(w.ref), vx: -w.ref.vx, vy: -w.ref.vy, facing: half(w.ref.facing), side: -w.ref.side as 1 | -1 },
+    booking: w.booking && { ...w.booking, slot: slot(w.booking.slot) },
     penalties: w.penalties.map((k) => ({ ...k, team: foe(k.team), slot: slot(k.slot) })),
     event: w.event && { ...w.event, team: foe(w.event.team) }, goal: w.goal && { ...w.goal, team: foe(w.goal.team) },
     touched: { home: slot(w.touched.away), away: slot(w.touched.home) }, scorer: slot(w.scorer),

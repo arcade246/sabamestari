@@ -27,6 +27,18 @@ function hiss(k: Kit, type: BiquadFilterType, from: number, to: number, q: numbe
 }
 /** Pilli: kaksi lähekkäistä säveltä, joita herne pätkii. */
 function pea(k: Kit, dur: number, delay = 0) { for (let n = 0; n * 0.028 < dur; n++) { tone(k, 'square', 2350, 2300, 0.027, 0.05, delay + n * 0.028); tone(k, 'sine', 2780, 2740, 0.027, 0.09, delay + n * 0.028); } hiss(k, 'bandpass', 2600, 2600, 3, dur, 0.06, delay); }
+/** Jäähyn pitkä pilli: korkeus ja voimakkuus aaltoilevat. */
+function siren(k: Kit, dur: number) {
+  const { ctx, at } = k, main = ctx.createGain(), wave = ctx.createGain(), trill = ctx.createGain();
+  main.gain.setValueAtTime(0.0001, at); main.gain.linearRampToValueAtTime(1, at + 0.05); main.gain.setValueAtTime(1, at + dur * 0.82); main.gain.linearRampToValueAtTime(0.0001, at + dur);
+  wave.gain.value = 0.62; trill.gain.value = 0.7; trill.connect(wave); wave.connect(main); main.connect(k.out);
+  const lfo = (rate: number, depth: number, to: AudioParam) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = rate; g.gain.value = depth; o.connect(g); g.connect(to); o.start(at); o.stop(at + dur); };
+  lfo(2.6, 0.36, wave.gain); lfo(34, 0.3, trill.gain);
+  for (const [type, f, v] of [['square', 2320, 0.05], ['sine', 2760, 0.1]] as const) {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f; g.gain.value = v; lfo(2.6, 170, o.frequency); lfo(5.3, 45, o.frequency); o.connect(g); g.connect(trill); o.start(at); o.stop(at + dur);
+  }
+  hiss({ ...k, out: main }, 'bandpass', 2600, 2600, 3, dur, 0.05);
+}
 const horn = (k: Kit, dur: number) => { for (const f of [185, 233, 277]) tone(k, 'sawtooth', f, f * 0.99, dur, 0.11, 0, 0.03, true); tone(k, 'square', 92, 92, dur, 0.09, 0, 0.03, true); };
 const crowd = (k: Kit, from: number, to: number, dur: number, vol: number, attack: number) => { hiss(k, 'bandpass', from, to, 0.8, dur, vol, 0, attack); hiss(k, 'bandpass', from * 2.1, to * 1.9, 1.2, dur * 0.9, vol * 0.5, 0, attack); };
 
@@ -44,6 +56,7 @@ export const VOICES: Record<CueId, (k: Kit) => void> = {
   birds: (k) => { for (let n = 0; n < 7; n++) { const f = 2500 + ((n * 37) % 11) * 110; tone(k, 'sine', f, f * 1.35, 0.06, 0.11, 0.3 + n * 0.15); tone(k, 'sine', f * 1.3, f * 0.95, 0.05, 0.09, 0.365 + n * 0.15); } },
   whistle: (k) => pea(k, 0.28),
   long: (k) => { pea(k, 0.22); pea(k, 0.6, 0.32); },
+  card: (k) => siren(k, 2),
   horn: (k) => horn(k, 1.5),
   end: (k) => horn(k, 1.1),
   roar: (k) => { crowd(k, 520, 760, 3, 0.8, 0.25); for (let n = 0; n < 26; n++) hiss(k, 'bandpass', 1500 + Math.random() * 900, 1500, 1.4, 0.03, 0.16, 0.5 + n * 0.09 + Math.random() * 0.04); },

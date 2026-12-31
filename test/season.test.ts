@@ -34,7 +34,7 @@ test('viallinen tallennus korvautuu oletuksilla', () => {
   for (const bad of [null, 5, 'x', {}, { floor: 99, level: 'x', minutes: 9, kit: 3, seasons: { cup: { format: 'cup8' }, league: 7 }, name: '   ' }]) {
     const s = cleanStore(bad);
     assert.equal(s.floor, 0); assert.equal(s.level, 'normal'); assert.equal(s.minutes, 2); assert.equal(s.name, 'Oma joukkue');
-    assert.deepEqual(s.kit, HOME_KIT); assert.deepEqual(s.seasons, { cup: null, league: null });
+    assert.deepEqual(s.kit, HOME_KIT); assert.deepEqual(s.seasons, { cup: null, league: null, career: null });
   }
   const s = cleanStore({ floor: 2, level: 'hard', seasons: { cup: createSeason('cup8', 'easy', 1, 3) } });
   assert.deepEqual(cleanStore(JSON.parse(JSON.stringify(s))), s);

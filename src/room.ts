@@ -4,11 +4,12 @@ import { createDuel, doneWatching, leaveDuel, pauseDuel, readyDuel, resumeDuel, 
 import { cleanRoster, type Card } from './players.ts';
 import { SPEED_IDS, SLOW, calls, isStrict, type Strict } from './store.ts';
 import { FLOORS } from './config.ts';
+import { cleanPlan, type Plan } from './plans.ts';
 import { awayKit, cleanKit, type Kit } from './teams.ts';
 
 /** Yhden selaimen yhteys. backlog = lähettämättä olevat tavut. */
 export type Link = { send: (text: string) => void; backlog: () => number; close: () => void };
-export type ClientMsg = { t: 'join'; token: string | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; options: Options } | { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'lobby' } | { t: 'in'; i: Input } | { t: 'lines'; on: boolean }
+export type ClientMsg = { t: 'join'; token: string | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; plan: Plan | null; options: Options } | { t: 'plan'; plan: Plan | null } | { t: 'set'; options: Partial<Options> } | { t: 'ok'; on: boolean } | { t: 'lobby' } | { t: 'in'; i: Input } | { t: 'lines'; on: boolean }
   | { t: 'pause' } | { t: 'resume' } | { t: 'ready' } | { t: 'watched'; skip: boolean } | { t: 'quit' };
 /** Ottelun luojan valinnat. level muuttaa vain nopeutta, slow = maalin hidastus prosentteina (0 = pois), fast = nopeat vedot. */
 export type Options = { level: Level; minutes: number; slow: number; fast: boolean; foul: Strict; strict: Strict; extra: boolean };
@@ -23,7 +24,7 @@ export type ServerMsg = { t: 'hello'; team: Team; token: string } | ({ t: 'lobby
 /** free = paikan voi ottaa uusi pelaaja, kun yhteys on ollut poikki näin kauan, empty = tyhjä huone nollataan, beat = lepotilan lähetysväli (s). */
 export const ROOM = { free: 20, empty: 30, beat: 0.5, backlog: 100_000, queue: 30 };
 const IDLE: Input = { x: 0, y: 0, sprint: false };
-type Seat = { token: string; link: Link | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; ok: boolean; queue: Input[]; last: Input; away: number };
+type Seat = { token: string; link: Link | null; name: string; kit: Kit; cards: Card[]; floor: number; autoLines: boolean; plan: Plan | null; ok: boolean; queue: Input[]; last: Input; away: number };
 const TEAMS: Team[] = ['home', 'away'];
 const other = (t: Team): Team => (t === 'home' ? 'away' : 'home');
 
@@ -35,10 +36,12 @@ export function cleanInput(v: unknown): Input {
 }
 const title = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 20) : '') || 'Oma joukkue';
 
-/** Tilanne tekstiksi: tekoälyn muisti ja satunnaisluvut jäävät palvelimelle, luvut pyöristetään. */
+/** Tilanne tekstiksi: joukkueiden taktiikat, tekoälyn muisti ja satunnaisluvut jäävät palvelimelle, luvut pyöristetään. */
 const HIDDEN = new Set(['seed', 'open', 'box', 'tactic', 'defence', 'pair']);
-export const pack = (v: unknown) => JSON.stringify(v, (k, x) => (HIDDEN.has(k) || (k === 'ai' && x?.think !== undefined) ? undefined : typeof x === 'number' && !Number.isInteger(x) ? Math.round(x * 1e4) / 1e4 : x));
+export const pack = (v: unknown) => JSON.stringify(v, (k, x) => (HIDDEN.has(k) || (k === 'plan' && typeof x === 'object') || (k === 'ai' && x?.think !== undefined) ? undefined : typeof x === 'number' && !Number.isInteger(x) ? Math.round(x * 1e4) / 1e4 : x));
 
+/** Pelaajan taktiikka. null = ilman kuvioita, puuttuva tai viallinen = perustaktiikka. */
+const choicePlan = (v: unknown) => (v === null ? null : cleanPlan(v));
 /** Vain sallitut arvot, muuten entinen. */
 export function cleanOptions(v: unknown, or: Options): Options {
   const o = (typeof v === 'object' && v ? v : {}) as Partial<Options>;
@@ -69,6 +72,8 @@ export class Room {
     const seat = this.seats[team]!;
     if (m.t === 'quit') { this.quit(team); return; }
     if (m.t === 'lines') { seat.autoLines = m.on === true; if (d) { d.sides[team].autoLines = seat.autoLines; (team === 'home' ? d.world : d.world.guest!).autoLines = seat.autoLines; } return; }
+    // Taktiikka jää vain huoneen tietoon. Kesken ottelun vaihdettu tulee voimaan seuraavan erän alussa
+    if (m.t === 'plan') { seat.plan = choicePlan(m.plan); if (d) d.sides[team].plan = seat.plan; return; }
     if (!d) {
       // Aulassa: luoja säätää, molemmat kuittaavat. Muutos peruu kuittaukset, jotta kumpikin näkee mihin suostuu
       if (m.t === 'set' && team === 'home') { this.options = cleanOptions(m.options, this.options); for (const t of TEAMS) if (this.seats[t]) this.seats[t]!.ok = false; this.lobby(); }
@@ -97,7 +102,7 @@ export class Room {
     if (!this.seats.home && !this.seats.away) this.options = cleanOptions(m.options, this.options);
     const team = mine ?? TEAMS.find((t) => !this.seats[t])!;
     if (mine) this.seats[mine]!.link = link;
-    else this.seats[team] = { token: this.newToken(), link, name: title(m.name), kit: cleanKit(m.kit), cards: cleanRoster(m.cards, -1), floor: FLOORS[m.floor as number] ? (m.floor as number) : 0, autoLines: m.autoLines !== false, ok: false, queue: [], last: IDLE, away: 0 };
+    else this.seats[team] = { token: this.newToken(), link, name: title(m.name), kit: cleanKit(m.kit), cards: cleanRoster(m.cards, -1), floor: FLOORS[m.floor as number] ? (m.floor as number) : 0, autoLines: m.autoLines !== false, plan: choicePlan(m.plan), ok: false, queue: [], last: IDLE, away: 0 };
     const seat = this.seats[team]!; seat.away = 0;
     this.say(team, { t: 'hello', team, token: seat.token });
     if (this.duel) { returnDuel(this.duel, team); this.announce(team); this.dirty = true; } else this.lobby();
@@ -114,7 +119,7 @@ export class Room {
     for (const t of TEAMS) if (this.seats[t]) this.say(t, { t: 'lobby', host: t === 'home', me: person(t)!, foe: person(other(t)), options: this.options, urls: this.urls, left });
   }
   private start() {
-    const side = (t: Team) => { const s = this.seats[t]!; s.queue = []; s.last = IDLE; s.ok = false; return { name: s.name, kit: s.kit, numbers: s.cards.map((c) => c.number), autoLines: s.autoLines }; };
+    const side = (t: Team) => { const s = this.seats[t]!; s.queue = []; s.last = IDLE; s.ok = false; return { name: s.name, kit: s.kit, numbers: s.cards.map((c) => c.number), autoLines: s.autoLines, plan: s.plan }; };
     this.duel = createDuel(side('home'), side('away'), { level: this.options.level, rules: { ...defaultRules(this.options.minutes), ...calls(this.options.foul, this.options.strict) }, slow: this.options.slow, fast: this.options.fast, extra: this.options.extra });
     this.acc = 0; this.announce(); this.dirty = true;
   }

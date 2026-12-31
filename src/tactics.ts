@@ -3,9 +3,10 @@
 import { GOAL } from './config.ts';
 import { clearance, goTo, type Command } from './ai.ts';
 import { DT, padOf, random, type Player, type Team, type World } from './sim.ts';
+import { planBuild, planRunner, planStyle } from './plans.ts';
 
 export type Tactic = 0 | 1; // 0 = vanha kiinteä muoto, 1 = perustaktiikka: alakolmio
-type Spot = { x: number; y: number };
+export type Spot = { x: number; y: number };
 export type OpenState = {
   at: number;                 // viimeksi päivitetty (pelin aika)
   on: boolean;
@@ -54,12 +55,12 @@ export const CORNER = {
 };
 
 const flip = (t: Team) => (t === 'home' ? 1 : -1);
-const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const gap = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
-const sign = (v: number) => (v < 0 ? -1 : 1) as 1 | -1;
+export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+export const gap = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
+export const sign = (v: number) => (v < 0 ? -1 : 1) as 1 | -1;
 
 /** Kulkeeko suora linja oman maalin läpi? */
-function throughNet(a: Spot, b: Spot, pad = 0.35) {
+export function throughNet(a: Spot, b: Spot, pad = 0.35) {
   for (let i = 0; i <= 16; i++) {
     const x = a.x + ((b.x - a.x) * i) / 16, y = a.y + ((b.y - a.y) * i) / 16;
     if (Math.abs(x) < GOAL.halfW + pad && y > GOAL.line - pad && y < GOAL.line + GOAL.depth + pad) return true;
@@ -67,8 +68,8 @@ function throughNet(a: Spot, b: Spot, pad = 0.35) {
   return false;
 }
 
-type View = { m: number; team: Player[]; foes: Spot[]; ball: Spot; holder: Player | null; heldBy: number; focus: Spot };
-function look(w: World, side: Team): View {
+export type View = { m: number; team: Player[]; foes: Spot[]; ball: Spot; holder: Player | null; heldBy: number; focus: Spot };
+export function look(w: World, side: Team): View {
   const m = flip(side), own = (q: Spot) => ({ x: q.x * m, y: q.y * m }), b = w.ball;
   const team = w.players.filter((p) => p.team === side && p.role !== 'G');
   const at = b.owner ?? (w.restart && w.restart.team === side ? w.restart.taker : b.kind === 'pass' ? w.passTarget : null);
@@ -76,8 +77,8 @@ function look(w: World, side: Team): View {
   return { m, team, holder, heldBy: holder ? team.indexOf(holder) : -1, ball: own(b), focus: own(holder && b.owner === null && !w.restart ? holder : b),
     foes: w.players.filter((p) => p.team !== side && p.role !== 'G' && !p.out && p.down <= 0).map(own) };
 }
-const openness = (v: View, s: Spot) => Math.min(5, ...v.foes.map((f) => gap(f, s)));
-const lane = (v: View, a: Spot, b: Spot) => Math.min(2, clearance(v.foes, a, b));
+export const openness = (v: View, s: Spot) => Math.min(5, ...v.foes.map((f) => gap(f, s)));
+export const lane = (v: View, a: Spot, b: Spot) => Math.min(2, clearance(v.foes, a, b));
 
 /** Alakolmion jako: kuka on alin ja kummassa laidassa toinen puolustaja on. */
 function assign(s: OpenState, v: View) {
@@ -94,7 +95,7 @@ function assign(s: OpenState, v: View) {
 }
 
 /** Valitse paras paikka ehdokkaista. Edellinen valinta pysyy hetken ja saa pienen edun. */
-function choose(w: World, s: OpenState, key: string, list: Spot[], score: (q: Spot) => number): Spot {
+export function choose(w: World, s: OpenState, key: string, list: Spot[], score: (q: Spot) => number): Spot {
   const old = s.spots[key];
   if (old && w.time < old.until) return old;
   let best = -1e9, pick = list[0];
@@ -251,6 +252,7 @@ export function midRetreat(w: World, p: Player): Command | null {
 }
 /** Keskialueelta juoksuun lähtenyt laituri, jolle voi syöttää. */
 export function midRunner(w: World, team: Team): Player | null {
+  if (planStyle(w, team)) return planRunner(w, team);
   const s = w.open[team].mid;
   if (!RUNS.on || s.by < 0 || !s.up || w.time - s.at > 0.05) return null;
   const q = w.players.filter((p) => p.team === team && p.role !== 'G')[s.by];
@@ -258,15 +260,15 @@ export function midRunner(w: World, team: Team): Player | null {
 }
 
 // ---------- Kulmapeli ----------
-/** Jakaa tehtävät kerran askeleessa. Pallollisen tehtävän ottaa pallon puolen laituri. */
-function updateCorner(w: World, team: Team) {
+/** Jakaa tehtävät kerran askeleessa. Pallollisen tehtävän ottaa pallon puolen laituri. point = kuka tahansa pallollinen kelpaa laitaan nousseeksi (plans.ts). */
+export function updateCorner(w: World, team: Team, point = false) {
   const s = w.open[team].corner, v = look(w, team), { x, y } = v.focus;
   if (w.time - s.at > 0.1) s.on = false;
   s.at = w.time;
   const edge = s.on ? CORNER.leave : CORNER.enter, behind = y < -GOAL.line;
   // Maalin takana kulkeva pallo pitää muodon koossa, vaikka se on hetken keskellä
   // Syöttö laitaan nousseelle pakille ei pura muotoa: muut jäävät maalille ja kulmiin vetoa varten
-  const up = s.on && (v.heldBy === 3 || v.heldBy === 4) && y < CORNER.keep.y && Math.abs(x) > CORNER.keep.x;
+  const up = s.on && (v.heldBy === 3 || v.heldBy === 4 || point) && y < CORNER.keep.y && Math.abs(x) > CORNER.keep.x;
   s.on = v.holder !== null && (up || (y < edge.y && (Math.abs(x) > edge.x || (s.on && behind))));
   if (!s.on) { s.key = ''; return; }
   const side = Math.abs(x) > CORNER.enter.x || !s.key ? sign(x) : s.side;
@@ -304,7 +306,7 @@ export function cornerPlay(w: World, p: Player): Command | null {
 /** Laitaan nousseen pakin paikka: siitä saa vetää lämärin suoraan syötöstä. */
 export function atPoint(w: World, p: Player): boolean {
   const x = p.x * flip(p.team), y = p.y * flip(p.team);
-  return cornerOn(w, p.team) && (p.role === 'LD' || p.role === 'RD') && Math.abs(x) > CORNER.keep.x && y > -11 && y < CORNER.keep.y;
+  return cornerOn(w, p.team) && (p.role === 'LD' || p.role === 'RD' || planStyle(w, p.team) !== null) && Math.abs(x) > CORNER.keep.x && y > -11 && y < CORNER.keep.y;
 }
 /** Kulmapelin pelaaja annetussa tehtävässä. */
 export function cornerMate(w: World, team: Team, job: CornerJob): Player | null {
@@ -314,10 +316,11 @@ export function cornerMate(w: World, team: Team, job: CornerJob): Player | null 
 }
 
 /** Onko joukkue juuri nyt avaamassa peliä taktiikan mukaan? */
-export const opening = (w: World, team: Team) => w.open[team].on && w.time - w.open[team].at < 0.05;
+export const opening = (w: World, team: Team) => (planStyle(w, team) ? planBuild(w, team) : w.open[team].on && w.time - w.open[team].at < 0.05);
 
 /** Karkaava laituri, jolle pallollinen voi avata pitkän syötön. */
 export function runner(w: World, team: Team): Player | null {
+  if (planStyle(w, team)) return planRunner(w, team);
   const s = w.open[team];
   if (!opening(w, team) || !s.run.up) return null;
   const q = w.players.filter((p) => p.team === team && p.role !== 'G')[s.side > 0 ? 2 : 0];

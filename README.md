@@ -22,7 +22,6 @@ npm install
 npm run dev      # kehityspalvelin
 npm test         # testit
 npm run build    # valmis sivusto kansioon dist
-npm run duel     # kotiverkon kaksinpeli ilman koodia
 ```
 
 Kun `main`-haara päivittyy GitHubissa, `.github/workflows/pages.yml` testaa pelin ja julkaisee sen GitHub Pagesiin.
