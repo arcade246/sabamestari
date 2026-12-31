@@ -1,4 +1,5 @@
 // Asetukset, oma joukkue ja kesken olevat turnaukset. Tallentuu vain tähän selaimeen.
+import { guessLang, isLang, type Lang } from './lang.ts';
 import { cleanKeys, type Keys } from './keys.ts';
 import { cleanPads, type PadSetup } from './pad.ts';
 import type { Level, Rules } from './sim.ts';
@@ -56,6 +57,7 @@ export function setSingleLevel(s: Single, level: Level) { if (level === 'hard' &
 /** Tallennettavat kaudet: turnaus, sarja ja ura. */
 export type Mode = Kind | 'career';
 export type Store = {
+  lang: Lang; // pelin kieli
   version: number; // 6 = oman joukkueen tähdet arvotaan uudelleen: kaksi neljän tähden pelaajaa, 2,5-3,5 tähden pelaajia ja kahden tähden varapelaajat, 2 = aloituksen laskurin oletus lyheni 5 sekunnista 2 sekuntiin, 3 = rikkeiden ja jäähyjen oletus laski Normaalista Vähään
   times: Times; volume: number; muted: boolean; mix: Mix; slow: number; fast: boolean; shown: number; keys: Keys; pads: Record<string, PadSetup>; // pads = peliohjainten napit ohjaimen tunnisteen mukaan
   floor: number; /* kotihallin lattia */ board: number; ads: boolean; autoLines: boolean; help: boolean; stats: boolean; // stats = pelaajatilastot näkyvät ottelussa
@@ -105,7 +107,7 @@ export function cleanStore(v: unknown, star?: number): Store {
     return q;
   };
   return {
-    version: 6, single, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, mix: cleanMix(s.mix), slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, pads: cleanPads(s.pads), keys: cleanKeys(s.keys),
+    lang: isLang(s.lang) ? s.lang : 'fi', version: 6, single, times, volume: VOLUMES.includes(s.volume!) ? s.volume! : 50, muted: s.muted === true, mix: cleanMix(s.mix), slow: SLOW.includes(s.slow!) ? s.slow! : 40, fast: s.fast !== false, shown: SHOWN.includes(s.shown!) ? s.shown! : 0, pads: cleanPads(s.pads), keys: cleanKeys(s.keys),
     floor: int(s.floor, 0, 0, 4), board: int(s.board, 0, 0, 3), ads: ADS && s.ads === true, autoLines: s.autoLines !== false, help: s.help === true, stats: s.stats !== false,
     setup: typeof s.setup === 'boolean' ? s.setup : owned(s),
     foul: strict(s.foul), strict: strict(s.strict), duoFoul: isStrict(s.duoFoul) ? s.duoFoul : 'low', duoStrict: isStrict(s.duoStrict) ? s.duoStrict : 'low', duoExtra: s.duoExtra !== false, tactic: cleanTactic(s.tactic, { on: old.tactics, plan: old.plan }), mateTactic: cleanTactic(s.mateTactic, { on: old.duoTactics, plan: old.matePlan }), speed: SPEED_IDS.includes(s.speed!) ? s.speed! : 'normal', mate: int(s.mate, -1, -1, RIVALS.length - 1),
@@ -126,7 +128,9 @@ function owned(s: Partial<Store>): boolean {
 export const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 20) : '') || 'Oma joukkue';
 
 export function loadStore(star?: number): Store {
-  try { return cleanStore(JSON.parse(localStorage.getItem(KEY) ?? '{}'), star); } catch { return cleanStore({}, star); }
+  // Uusi pelaaja saa selaimensa kielen. Ennen kielivalintaa tehty tallennus jatkaa suomeksi
+  const fresh = () => ({ ...cleanStore({}, star), lang: guessLang(navigator.languages ?? [navigator.language]) });
+  try { const saved = localStorage.getItem(KEY); return saved ? cleanStore(JSON.parse(saved), star) : fresh(); } catch { return fresh(); }
 }
 /** Palauttaa false, jos selain ei salli tallennusta. */
 export function saveStore(s: Store): boolean {

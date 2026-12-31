@@ -61,6 +61,7 @@
   #menu{position:fixed;inset:0;display:flex;flex-direction:column;background:#14172b8c;color:#fff;font:700 14px/1.35 Stars,"Courier New",monospace}
   .panel{margin:auto;box-sizing:border-box;width:min(720px,100%);padding:18px 20px;background:#14172bf2;border:3px solid #5a648a;display:grid;gap:12px;align-content:start}
   .panel.start{width:min(400px,100%)}
+  .flags{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}.flags.opts{justify-content:flex-start;gap:8px}.panel .flags button{display:flex;gap:8px;align-items:center;padding:5px;min-height:0}.flags i,.flags svg{display:block;width:30px;height:20px}.panel .flags.opts button{padding:4px 9px 4px 5px}.flags.opts i,.flags.opts svg{width:27px;height:18px}
   .panel.main{width:min(360px,100%);justify-items:stretch}
   .panel h1{margin:0;text-align:center;font-size:clamp(30px,8vw,44px);line-height:1;color:#ffe14a;text-shadow:3px 3px 0 #d82f38}
   .panel .note{padding:7px 10px;background:#1d2340;border-left:5px solid #ffe14a}.note b{color:#ffe14a}
@@ -112,6 +113,7 @@
   .tie{position:relative;background:#1d2340;border:2px solid #5a648a}.tie>div{display:flex;gap:6px;justify-content:space-between;padding:0 6px;height:1.6em;line-height:1.6em}.tie>div+div{border-top:1px solid #353e66}.tie span,.group li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tie .lost{color:#929bc0}.tie .won{color:#fff}.tie .open{color:#929bc0}.tie .me{color:#ffe14a}
   .tie i{position:absolute;right:-2px;top:calc(50% - .75em);transform:translateX(100%);padding:0 3px;font-style:normal;font-size:.85em;line-height:1.5em;background:#353e66;color:#fff;z-index:1}
   .bracket section>ol>.now .tie{background:#ffe14a;border-color:#fff;outline:3px solid #ffe14a;outline-offset:1px}.now .tie>div+div{border-color:#b9780f}.now .tie .me,.now .tie span{color:#14172b}.bracket .ahead .tie{border:2px dashed #ffe14a}
+  @media (max-width:420px){.panel :is(.side,.tables) table:not(.scorers) :is(th,td){padding:3px 1px}.panel h2,.panel .cupcard b,.panel .cards b{overflow-wrap:anywhere}}
   .panel .legend{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:12px}.legend span{display:flex;gap:7px;align-items:center}.legend i{width:22px;height:12px;box-sizing:border-box;background:#ffe14a;border:2px solid #fff}.legend .way{height:3px;border:0}.legend .far{height:0;border:0 dashed #ffe14a;border-width:3px 0 0;background:none}
   .bracket .past .tie{border-color:#ffe14a;background:#3b4478}.bracket .past.out .tie{border-color:#ff8a78}
   .bracket .cup>div{flex:1;display:grid;align-content:center;justify-items:center;gap:5px;text-align:center;overflow-wrap:anywhere}.bracket .cup b{font-size:1.2em}.bracket .cup .mine b{color:#ffe14a}
@@ -126,6 +128,7 @@
   @media (max-width:560px){.row{grid-template-columns:1fr;gap:4px}}
   .roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:8px}.card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 8px;align-items:center;padding:8px;background:#232a4a;border:2px solid #5a648a}
   .card .no,.panel .card input.no{width:46px;height:38px;min-height:38px;padding:0;text-align:center;font:700 20px/38px Stars,"Courier New",monospace;color:var(--ink);background:var(--shirt);border:2px solid #fff}.card b{font-size:14px;line-height:1.15}.panel .card input.name{padding:4px 6px;min-height:28px;font-size:13px}.card small{display:block;color:#c3cae6;font-size:11px}
+  .card .face{display:inline-flex;gap:6px;margin-left:6px;vertical-align:middle}.panel .card .swatch{width:26px;height:20px;min-height:20px;padding:0;border:2px solid #fff;margin:2px 0}
   .card .stars{grid-column:1/-1;color:#ffe14a;font-size:16px;line-height:1}
   .card dl{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,1fr);row-gap:3px;margin:0;text-align:center;border-top:1px solid #4a5480;padding-top:4px}.card dt{font-size:10px;color:#aeb6d8}.card dd{margin:0;font-size:15px}.card .skills{grid-template-columns:repeat(3,1fr);gap:3px 0}.card .skills dd{font-size:14px}
   .top:has(#stats:not([hidden]))~.help{left:calc(env(safe-area-inset-left,0px) + 215px)}@media (max-width:1100px){.top:has(#stats:not([hidden]))~.help{display:none}}

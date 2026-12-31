@@ -1,4 +1,5 @@
 // Turnaukset ja sarjat: otteluohjelma, muiden ottelujen tulokset, taulukot ja jatkopelit. Ei tunne käyttöliittymää.
+import { tx } from './lang.ts';
 import type { Strict } from './store.ts';
 import { LEVELS, emptyStat, type Level, type Stat } from './sim.ts';
 import { INJURIES, cleanSquad, develop, fieldSkills, fielded, heal, newSquad, swapSquad, type Squad } from './growth.ts';
@@ -61,6 +62,9 @@ function shuffle<T>(s: Season, a: T[]): T[] {
 }
 const fixture = (a: number, b: number): Fixture => ({ a, b, ga: null, gb: null, extra: false });
 const koName = (teams: number) => (teams === 2 ? 'Loppuottelu' : teams === 4 ? 'Välierät' : teams === 8 ? 'Puolivälierät' : 'Neljännesvälierät');
+
+/** Kierroksen nimi valitulla kielellä. Tallennuksessa nimet ovat suomeksi. */
+export const roundName = (name: string) => { const n = name.match(/^(\d+)\. kierros$/)?.[1]; return n ? tx('{0}. kierros', n) : tx(name); };
 
 /** Jokainen kohtaa jokaisen: kierrokset kiertomenetelmällä. */
 function roundRobin(ids: number[], legs: number): Fixture[][] {

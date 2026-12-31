@@ -1,18 +1,19 @@
 import { BOARDS, FLOORS, GOAL, PX, PY, RINK, SPRITE, VIEW_H } from './config.ts';
 import { STAFF_X, STAFF_Y, ARENA, GOAL_ANCHOR, buildArena, buildGoal, type Arena } from './rink.ts';
-import { ANCHOR, DIRS, RUN_FRAMES, playerSprite, setKit, type Arm, type Pose } from './playerSprites.ts';
+import { ANCHOR, DIRS, RUN_FRAMES, playerSprite, setFaces, setKit, type Arm, type Pose } from './playerSprites.ts';
 import { BenchView, hop, type Walker } from './bench.ts';
 import { PAD, PadReader, padKey, type Raw } from './pad.ts';
 import { createMenu, padSetup, type Launch, type PadInfo } from './menu.ts';
 import type { Seats } from './seats.ts';
 import { formatOf, verdict, lastGame, myGame, opponentOf, recordGame, type Lines, type Season } from './season.ts';
-import { helpLines, keyName } from './keys.ts';
+import { helpLines, keyName, setLetters } from './keys.ts';
 import { Buf, textWidth } from './raster.ts';
 import { REPLAY, Replay, type Scene } from './replay.ts';
 import { led } from './led.ts';
-import { addMatch, shortName, type Card } from './players.ts';
+import { addMatch, shortName, type Card, renameRivals } from './players.ts';
 import { VERDICTS, createDrill, drillName, stepDrill, summary, isDone, type Drill } from './drill.ts';
 import { JANITOR, Janitor } from './janitor.ts';
+import { LANGS, setLang, tx } from './lang.ts';
 import { Fire, puffLook } from './fire.ts';
 import { Ears, mood } from './cues.ts';
 import { Sound } from './sound.ts';
@@ -47,8 +48,25 @@ const hear = () => { if (launch) for (const c of ears.hear(world)) sound.play(lo
 const goals = { far: buildGoal(true), near: buildGoal(false) };
 let shown = store.shown; // näkymä on mitoitettu tälle valinnalle
 let arena: Arena, lineColor = '#fff', arenaKey = '';
+/** Sivun kiinteät tekstit valitulla kielellä. */
+const fullButton = $('#full');
+let spoken = '', statsKey = '';
+// Kirjainnäppäinten nimet käyttäjän omasta näppäimistöstä. Osa selaimista ei kerro niitä.
+(navigator as Navigator & { keyboard?: { getLayoutMap?(): Promise<Map<string, string>> } }).keyboard?.getLayoutMap?.().then((map) => { if (map.get('KeyA')) setLetters(map); }).catch(() => {});
+function speak() {
+  setLang(store.lang);
+  if (spoken === store.lang) return;
+  spoken = store.lang; statsKey = ''; renameRivals(store.rivals);
+  document.documentElement.lang = LANGS.find((l) => l.id === store.lang)!.tag; document.title = tx('Säbämestari');
+  $('#game').setAttribute('aria-label', tx('Säbämestari, pelikenttä')); $('#pause').textContent = tx('Tauko'); $('#rotate').textContent = tx('Käännä puhelin');
+  const shots = $('.shots'); shots.title = tx('Laukaukset kohti maalia'); shots.firstChild!.textContent = tx('Kohti maalia ');
+  document.querySelectorAll('.energy .cols>div>span').forEach((q, i) => { q.textContent = i % 2 ? tx('Penkillä') : tx('Kentällä'); });
+  $('#replay span').textContent = tx('Ohita millä tahansa näppäimellä'); $('#unfull .stay').textContent = tx('Jatka');
+  $('#off').title = tx('Lopeta ja palaa päävalikkoon'); $('#off').setAttribute('aria-label', $('#off').title);
+  showMore(); showFull();
+}
 function showMute() {
-  const b = $('#mute'), text = store.muted ? 'Äänet päälle' : 'Mykistä äänet';
+  const b = $('#mute'), text = store.muted ? tx('Äänet päälle') : tx('Mykistä äänet');
   b.setAttribute('aria-pressed', String(store.muted)); b.setAttribute('aria-label', text); b.title = text;
 }
 const nowSeason = (): Season | null => { const kind = seasonKind(); return kind ? store.seasons[kind] : null; };
@@ -59,6 +77,7 @@ function refereeing() {
   return calls(c.foul, c.strict);
 }
 function applySettings() {
+  speak();
   const at = foe ? foe.floor : away ? rival.floor : store.floor, floor = FLOORS[at], board = BOARDS[store.board], key = `${at}|${store.board}|${store.ads}|${bench.flip}`;
   if (key !== arenaKey) {
     arenaKey = key;
@@ -99,7 +118,7 @@ function dressTeams() {
   names.home = teamName('home').toUpperCase(); names.away = teamName('away').toUpperCase();
   if (key === dressed) return;
   dressed = key;
-  setKit('home', home); setKit('away', away); setKit('ref', refereeKit(home, away));
+  setFaces('home', cards.home); setFaces('away', cards.away); setKit('home', home); setKit('away', away); setKit('ref', refereeKit(home, away));
   for (const [team, kit] of [['home', home], ['away', away]] as const) {
     document.body.style.setProperty(`--${team}`, hex(kit.jersey));
     document.body.style.setProperty(`--${team}-ink`, hex(inkOn(kit.jersey)));
@@ -165,11 +184,11 @@ const prizeOf = (s: Season | null): Prize | null => {
   const g = lastGame(s)!; return { sad: g.a === 0 ? g.ga! >= g.gb! : g.gb! >= g.ga! };
 };
 function championText(s: Season) {
-  setText($('#verdict'), 'MESTARUUS!'); setText($('#final'), `${store.name} voitti: ${formatOf(s).name}. ${TROPHIES[s.format].name} on teidän.${verdict(s)?.rose ? ` ${menu.seasonEnd(s)}` : ''}`);
-  setText($('#again'), 'Jatka'); $('#leave').hidden = true;
+  setText($('#verdict'), tx('MESTARUUS!')); setText($('#final'), tx`${store.name} voitti: ${tx(formatOf(s).name)}. ${tx(TROPHIES[s.format].name)} on teidän.${verdict(s)?.rose ? ` ${menu.seasonEnd(s)}` : ''}`);
+  setText($('#again'), tx('Jatka')); $('#leave').hidden = true;
 }
 /** Miten tasapeli ratkesi. */
-const settledBy = () => { const k = world.shootout?.kicks, n = (t: Team) => k![t].filter(Boolean).length; return k ? ` rangaistuslaukauksilla (${n('home')} - ${n('away')})` : world.period > MATCH.periods ? ' jatkoajalla' : ''; };
+const settledBy = () => { const k = world.shootout?.kicks, n = (t: Team) => k![t].filter(Boolean).length; return k ? tx` rangaistuslaukauksilla (${n('home')} - ${n('away')})` : world.period > MATCH.periods ? tx(' jatkoajalla') : ''; };
 /** Voiko taktiikkaa vaihtaa tällä erätauolla? Rangaistuslaukauksiin sitä ei tarvita. */
 const canSwap = () => world.period <= MATCH.periods && (net !== null || (world.ai && !drill));
 /** Erätauko: vastustaja miettii taktiikkansa heti, jotta vihje ehtii taukovalikkoon. Uudet taktiikat tulevat voimaan erän alkaessa. */
@@ -181,14 +200,14 @@ function breakPlans(): string {
   return hint && ` ${hint}`;
 }
 /** Erätauon otsikko ja selitys. */
-const breakHead = () => `${world.period > MATCH.periods ? 'JATKOAIKA' : `${world.period}. ERÄ`} PÄÄTTYI`;
-const breakInfo = () => (world.period > MATCH.periods ? ' Yhä tasan: ratkaisu rangaistuslaukauksilla, paras viidestä.' : world.period === MATCH.periods ? ' Jatkoaika on 1 minuutti, ja ensimmäinen maali voittaa.' : '');
+const breakHead = () => tx`${world.period > MATCH.periods ? tx('JATKOAIKA') : tx`${world.period}. ERÄ`} PÄÄTTYI`;
+const breakInfo = () => (world.period > MATCH.periods ? tx(' Yhä tasan: ratkaisu rangaistuslaukauksilla, paras viidestä.') : world.period === MATCH.periods ? tx(' Jatkoaika on 1 minuutti, ja ensimmäinen maali voittaa.') : '');
 /** Ottelu päättyi: turnauksen tulos tallentuu heti, ennen kuin pelaaja painaa mitään. */
 function finish() {
   reported = true;
   const { home, away } = world.score, kind = seasonKind(), season = kind ? store.seasons[kind] : null;
   if (local) { // kahden pelaajan ottelu ei kerry tilastoihin
-    tell(home === away ? 'TASAPELI' : `${names[home > away ? 'home' : 'away']} VOITTI!`, `${scoreLine()}${settledBy()}. Laukaukset kohti maalia ${world.onGoal.home} - ${world.onGoal.away}`, 'Uusi ottelu');
+    tell(home === away ? tx('TASAPELI') : tx`${names[home > away ? 'home' : 'away']} VOITTI!`, tx`${scoreLine()}${settledBy()}. Laukaukset kohti maalia ${world.onGoal.home} - ${world.onGoal.away}`, tx('Uusi ottelu'));
     celebrate(); showBest();
     return;
   }
@@ -197,8 +216,8 @@ function finish() {
   if (season && kind === 'career') syncCareer(store.career!, season);
   addMatch(cards.home, world, 'home'); addMatch(cards.away, world, 'away');
   saveStore(store);
-  setText($('#verdict'), home > away ? 'VOITIT!' : home < away ? 'HÄVISIT' : 'TASAPELI');
-  setText($('#final'), `${store.name} ${home} - ${away} ${rival.name}${settledBy()}. Laukaukset kohti maalia ${world.onGoal.home} - ${world.onGoal.away}`);
+  setText($('#verdict'), home > away ? tx('VOITIT!') : home < away ? tx('HÄVISIT') : tx('TASAPELI'));
+  setText($('#final'), tx`${store.name} ${home} - ${away} ${rival.name}${settledBy()}. Laukaukset kohti maalia ${world.onGoal.home} - ${world.onGoal.away}`);
   const prize = prizeOf(season);
   celebrate(prize);
   if (prize) { championText(season!); return; }
@@ -207,8 +226,8 @@ function finish() {
   if (hurt) setText($('#final'), `${$('#final').textContent}. ${hurt}`);
   const end = season && menu.seasonEnd(season);
   if (end) setText($('#final'), `${$('#final').textContent}. ${end}`);
-  setText($('#again'), season ? 'Jatka' : 'Uusi ottelu');
-  setText($('#leave'), 'Päävalikko'); $('#leave').hidden = season !== null;
+  setText($('#again'), season ? tx('Jatka') : tx('Uusi ottelu'));
+  setText($('#leave'), tx('Päävalikko')); $('#leave').hidden = season !== null;
 }
 /** Kättely ja ottelun paras pelaaja. Tulosnäyttö odottaa niiden loppua tai ohitusta. */
 function celebrate(prize: Prize | null = null) {
@@ -216,7 +235,7 @@ function celebrate(prize: Prize | null = null) {
   keys.clear(); ceremony.start(world, bench.list(), world.players.map((_, i) => bench.offset(i)), b, prize, bench.flip);
   praise = { name: `${b.number} ${name}`, team: teamName(b.team), why: merits(b) };
 }
-const showBest = () => setText($('#final'), `${$('#final').textContent}. Paras pelaaja: ${praise.name}`);
+const showBest = () => setText($('#final'), tx`${$('#final').textContent}. Paras pelaaja: ${praise.name}`);
 let praise = { name: '', team: '', why: '' };
 /** Valikko auki, palkitseminen jatkuu taustalla. */
 function openResult() { $('#result').hidden = false; $('#again').focus(); }
@@ -226,14 +245,14 @@ function skipCeremony() { if (ceremony.stage === 'shake' && ceremony.time < 1.5)
 function finishDrill(d: Drill) {
   reported = true; keys.clear();
   const { head, text } = summary(d);
-  setText($('#verdict'), head); setText($('#final'), text); setText($('#again'), 'Uudelleen'); setText($('#leave'), 'Vaihda harjoitusta');
+  setText($('#verdict'), head); setText($('#final'), text); setText($('#again'), tx('Uudelleen')); setText($('#leave'), tx('Vaihda harjoitusta'));
   $('#leave').hidden = false; $('#result').hidden = false;
   $('#again').focus();
 }
 // ---------- Kaksinpeli ----------
 let notice = false, netMenu = ''; // ilmoitus pelin päällä, avoinna olevan taukovalikon aihe
 /** Ilmoitus tulosnäytön paikalla. again = null piilottaa ylemmän napin. */
-function tell(head: string, text: string, again: string | null, leave = 'Päävalikko') {
+function tell(head: string, text: string, again: string | null, leave = tx('Päävalikko')) {
   setText($('#verdict'), head); setText($('#final'), text); setText($('#again'), again ?? ''); $('#again').hidden = again === null;
   setText($('#leave'), leave); $('#leave').hidden = false;
 }
@@ -252,7 +271,7 @@ const PROBLEMS: Record<Reason, string> = {
   service: 'Yhteyspalvelu ei vastaa. Tarkista nettiyhteys ja yritä hetken päästä uudelleen.',
   bye: 'Kaveri lopetti pelin.', lost: 'Yhteys kaveriin katkesi eikä palannut.', full: 'Pelissä on jo kaksi pelaajaa.',
 };
-function problem(r: Reason) { showMenu(); menu.friend(PROBLEMS[r]); }
+function problem(r: Reason) { showMenu(); menu.friend(tx(PROBLEMS[r])); }
 addEventListener('pagehide', () => table?.leave());
 function joinDuel(how: Extract<Launch, { kind: 'duel' }>) {
   if (net) return;
@@ -261,14 +280,14 @@ function joinDuel(how: Extract<Launch, { kind: 'duel' }>) {
   const host = import.meta.env.DEV ? `${location.hostname}:${DUEL_PORT}` : location.host;
   table = how.via === 'host' ? new HostTable(problem) : how.via === 'join' ? new GuestTable(how.code, problem) : null;
   net = new Net(table ? () => table!.wire() : `ws://${host}/ws`, () => ({ name: store.name, kit: store.kit, cards: store.roster, floor: store.floor, autoLines: store.autoLines, plan: planOf(store.tactic), options: { level: store.level === 'extreme' ? 'hard' : store.level, minutes: store.minutes, slow: store.slow, fast: store.fast, foul: store.duoFoul, strict: store.duoStrict, extra: store.duoExtra } }), createWorld(), { phase: netPhase, match: netMatch, state: netState,
-    lobby: netLobby, full: () => { if (table) { problem('full'); return; } notice = true; tell('OTTELU ON TÄYNNÄ', 'Kaksi pelaajaa on jo mukana. Pääset mukaan, kun paikka vapautuu.', null); } });
+    lobby: netLobby, full: () => { if (table) { problem('full'); return; } notice = true; tell(tx('OTTELU ON TÄYNNÄ'), tx('Kaksi pelaajaa on jo mukana. Pääset mukaan, kun paikka vapautuu.'), null); } });
   netPhase('connecting');
 }
 function netPhase(p: Phase) {
   keys.clear(); notice = p === 'lost' || p === 'connecting';
-  if (p === 'lost') { menu.close(); netMenu = ''; replay.reset(); tell('YHTEYS KATKESI', 'Yhdistetään uudelleen...', null); }
-  else if (p === 'connecting' && table) { menu.close(); if (table instanceof HostTable) tell('LUODAAN PELIÄ', 'Haetaan koodia...', null); else tell('YHDISTETÄÄN', 'Etsitään kaverin peliä...', null); }
-  else if (p === 'connecting') { menu.close(); tell('YHDISTETÄÄN', 'Jos tämä ei häviä, tarkista että kaksinpelin palvelin on käynnissä.', null); }
+  if (p === 'lost') { menu.close(); netMenu = ''; replay.reset(); tell(tx('YHTEYS KATKESI'), tx('Yhdistetään uudelleen...'), null); }
+  else if (p === 'connecting' && table) { menu.close(); if (table instanceof HostTable) tell(tx('LUODAAN PELIÄ'), tx('Haetaan koodia...'), null); else tell(tx('YHDISTETÄÄN'), tx('Etsitään kaverin peliä...'), null); }
+  else if (p === 'connecting') { menu.close(); tell(tx('YHDISTETÄÄN'), tx('Jos tämä ei häviä, tarkista että kaksinpelin palvelin on käynnissä.'), null); }
 }
 /** Aula. Ottelusta palatessa taustalle tulee taas tekoälyn peli. */
 function netLobby(l: Lobby) {
@@ -293,18 +312,18 @@ function netState(w: World, s: Status) {
   if (world.over && !reported && !replay.on) {
     reported = true; keys.clear();
     const { home, away } = world.score;
-    tell(home > away ? 'VOITIT!' : home < away ? 'HÄVISIT' : 'TASAPELI', `${scoreLine()}${settledBy()}. Laukaukset kohti maalia ${world.onGoal.home} - ${world.onGoal.away}`, 'Uusi ottelu', 'Aula');
+    tell(home > away ? tx('VOITIT!') : home < away ? tx('HÄVISIT') : tx('TASAPELI'), tx`${scoreLine()}${settledBy()}. Laukaukset kohti maalia ${world.onGoal.home} - ${world.onGoal.away}`, tx('Uusi ottelu'), tx('Aula'));
     if (first) $('#again').focus(); else { celebrate(); showBest(); } // paluun jälkeen suoraan tulokseen
   }
-  if (world.over && reported && s.ready.away && !s.ready.home) setText($('#final'), `${scoreLine()}. ${teamName('away')} haluaa uuden ottelun.`);
+  if (world.over && reported && s.ready.away && !s.ready.home) setText($('#final'), tx`${scoreLine()}. ${teamName('away')} haluaa uuden ottelun.`);
   // Taukovalikko seuraa palvelimen tilaa, joten se on molemmilla sama
   const topic = world.over ? '' : s.gone.away ? 'gone' : s.paused ? 'pause' : world.breakTime > 1.6 ? (s.ready.home ? 'ready' : 'break') : '';
   if (topic === netMenu) return;
   netMenu = topic; keys.clear();
-  if (topic === 'gone') menu.pause('YHTEYS KATKESI', `Odotetaan, että ${teamName('away')} palaa.${table instanceof HostTable ? ` Pelin koodi on ${table.code}.` : ''}`);
-  else if (topic === 'pause') menu.pause('TAUKO', s.paused === 'home' ? scoreLine() : `${teamName('away')} pysäytti pelin. ${scoreLine()}`);
-  else if (topic === 'break') menu.pause(breakHead(), `${scoreLine()}.${breakInfo()} Peli jatkuu, kun molemmat jatkavat.`, undefined, canSwap());
-  else if (topic === 'ready') menu.pause('ODOTETAAN', `${teamName('away')} ei ole vielä valmis.`);
+  if (topic === 'gone') menu.pause(tx('YHTEYS KATKESI'), tx`Odotetaan, että ${teamName('away')} palaa.${table instanceof HostTable ? tx` Pelin koodi on ${table.code}.` : ''}`);
+  else if (topic === 'pause') menu.pause(tx('TAUKO'), s.paused === 'home' ? scoreLine() : tx`${teamName('away')} pysäytti pelin. ${scoreLine()}`);
+  else if (topic === 'break') menu.pause(breakHead(), tx`${scoreLine()}.${breakInfo()} Peli jatkuu, kun molemmat jatkavat.`, undefined, canSwap());
+  else if (topic === 'ready') menu.pause(tx('ODOTETAAN'), tx`${teamName('away')} ei ole vielä valmis.`);
   else { menu.close(); (document.activeElement as HTMLElement | null)?.blur(); }
 }
 /** Taukovalikon Jatka-nappi: palvelin päättää, milloin peli jatkuu. */
@@ -319,8 +338,8 @@ function pause() {
   if (!launch || paused || world.over || drill?.stage === 'done' || menu.isOpen) return;
   if (net) { if (net.live) net.send({ t: 'pause' }); return; }
   paused = true; keys.clear();
-  if (local && missing()) { menu.pause('OHJAIN PUUTTUU', 'Liitä ohjain takaisin ja paina sen nappia. Jatka sitten peliä.'); return; }
-  if (drill) menu.pause('TAUKO', drillName(drill), 'Lopeta harjoitus'); else menu.pause('TAUKO', scoreLine());
+  if (local && missing()) { menu.pause(tx('OHJAIN PUUTTUU'), tx('Liitä ohjain takaisin ja paina sen nappia. Jatka sitten peliä.')); return; }
+  if (drill) menu.pause(tx('TAUKO'), drillName(drill), tx('Lopeta harjoitus')); else menu.pause(tx('TAUKO'), scoreLine());
 }
 /** Taukovalikosta takaisin peliin. Erätauolla sama nappi aloittaa seuraavan erän. */
 function resume() {
@@ -339,7 +358,7 @@ $('#leave').onclick = () => {
   showMenu(drill ? 'drill' : undefined);
 };
 $('#again').onclick = () => {
-  if (net?.live && world.over && !notice) { net.send({ t: 'ready' }); tell($('#verdict').textContent!, 'Odotetaan toista pelaajaa.', null, 'Aula'); return; }
+  if (net?.live && world.over && !notice) { net.send({ t: 'ready' }); tell($('#verdict').textContent!, tx('Odotetaan toista pelaajaa.'), null, tx('Aula')); return; }
   if (seasonKind()) showMenu(seasonKind()); else if (launch) play(launch); };
 /** Tulosnäytön napit nuolilla tai omilla liikkumisnäppäimillä. Toimii, vaikka hiiren klikkaus olisi vienyt kohdistuksen muualle. */
 function resultKey(e: KeyboardEvent) {
@@ -962,7 +981,7 @@ function drawKicks() {
   box.replaceChildren(...(['home', 'away'] as Team[]).map((t) => {
     const row = document.createElement('div'), sum = document.createElement('b'), goals = s.kicks[t].filter(Boolean).length;
     row.className = t + (s.turn === t && !s.winner ? ' turn' : ''); sum.textContent = String(goals); row.append(sum);
-    row.setAttribute('role', 'img'); row.setAttribute('aria-label', `${teamName(t)}: ${goals} maalia, ${s.kicks[t].length} vetoa`);
+    row.setAttribute('role', 'img'); row.setAttribute('aria-label', tx`${teamName(t)}: ${goals} maalia, ${s.kicks[t].length} vetoa`);
     for (let k = from; k < size; k++) { const i = document.createElement('i'), r = s.kicks[t][k]; i.className = r === undefined ? '' : r ? 'in' : 'no'; i.textContent = r === undefined ? '' : r ? '●' : '×'; row.append(i); }
     return row;
   }));
@@ -983,7 +1002,6 @@ function drawPens() {
   list.forEach((k, i) => led(hud.pens.children[i].firstElementChild as HTMLElement, minutes(k.left, 1)));
 }
 /** Oman joukkueen pelaajatilastot: näkyvissä, ellei pelaaja piilota niitä. Valinta muistetaan. */
-let statsKey = '';
 function drawStats() {
   hud.stats.hidden = !store.stats || local !== null || drill !== null || !world.ai; // harjoitukset eivät kerrytä tilastoja
   $('#more').hidden = local !== null || drill !== null || !world.ai;
@@ -997,8 +1015,8 @@ function drawStats() {
     tr.append(...cells.map((c) => Object.assign(document.createElement(tag), { textContent: String(c), className: c === 0 ? 'zero' : '' })));
     return tr;
   };
-  const table = document.createElement('table'), head = line('th', ['#', 'Pelaaja', 'M', 'S', 'L', 'J']);
-  ['Numero', '', 'Maalit', 'Syötöt', 'Laukaukset kohti maalia', 'Jäähyt'].forEach((t, i) => { (head.children[i] as HTMLElement).title = t; });
+  const table = document.createElement('table'), head = line('th', ['#', tx('Pelaaja'), tx('M'), tx('S'), tx('L'), tx('J')]);
+  [tx('Numero'), '', tx('Maalit'), tx('Syötöt'), tx('Laukaukset kohti maalia'), tx('Jäähyt')].forEach((t, i) => { (head.children[i] as HTMLElement).title = t; });
   table.append(head, ...rows.map((r) => line('td', [r.n, r.name, r.s.goals, r.s.assists, r.s.shots, r.s.penalties], r.on ? 'on' : '')));
   hud.stats.replaceChildren(table);
 }
@@ -1008,9 +1026,8 @@ $('#more').onclick = () => {
 };
 function showMore() {
   $('#more').setAttribute('aria-expanded', String(store.stats)); $('#more').textContent = store.stats ? '-' : '+';
-  $('#more').title = store.stats ? 'Piilota pelaajatilastot' : 'Näytä pelaajatilastot'; $('#more').setAttribute('aria-label', $('#more').title);
+  $('#more').title = store.stats ? tx('Piilota pelaajatilastot') : tx('Näytä pelaajatilastot'); $('#more').setAttribute('aria-label', $('#more').title);
 }
-showMore();
 /** Napin nimi sille, millä pelaaja pelaa. */
 function key(a: keyof typeof store.keys, team: Team = 'home') {
   const d = local ? local[team] : padTalk && padIndex >= 0 ? padIndex : 'keys', p = d === 'keys' ? undefined : padList.find((q) => q.index === d);
@@ -1020,7 +1037,7 @@ function drawHud() {
   $('#replay').hidden = $('#dim').hidden = !replay.on; fullButton.hidden = !canFull || replay.on; $('#mute').hidden = $('#off').hidden = replay.on; $('.bar').hidden = replay.on || menu.isOpen;
   drawEnergy();
   led(hud.clock, world.ai && !drill && !world.shootout ? minutes(world.clock, 2) : '--:--');
-  setText($('#period'), drill ? drillName(drill) : world.shootout ? 'Rankkarit' : world.period > MATCH.periods ? 'Jatkoaika' : `${world.period}. erä`);
+  setText($('#period'), drill ? drillName(drill) : world.shootout ? tx('Rankkarit') : world.period > MATCH.periods ? tx('Jatkoaika') : tx`${world.period}. erä`);
   setText($('#shots'), world.roam ? String(world.onGoal.home) : `${world.onGoal.home} - ${world.onGoal.away}`);
   drawPens(); drawKicks(); drawStats();
   $('#result').hidden = !notice && !(launch && (world.over || drill?.stage === 'done') && reported && !ceremony.busy);
@@ -1030,39 +1047,39 @@ function drawHud() {
   led(hud.score, world.roam ? String(score.home) : `${score.home}-${score.away}`);
   const e = world.event, show = e !== null && !((e.type === 'steal' || e.type === 'cut') && e.team === 'away' && !local) && world.time - e.time < (e.type === 'goal' || e.type === 'penalty' || e.type === 'injury' || e.type === 'mouth' || e.type === 'argue' ? 2.2 : e.type === 'foul' ? 1.4 : 0.8);
   const r = world.restart, side: Team = r?.team ?? 'home', mine = r !== null && (side === 'home' || local !== null), whose = local ? `${names[side]}: ` : '';
-  const hint = r ? (r.stage === 'ready' && mine ? whose + (r.kind === 'free' ? `SYÖTÄ (${key('pass', side)}, ${key('lob', side)}) TAI LAUO (${key('shoot', side)})` : `SYÖTÄ: ${key('pass', side)} tai ${key('lob', side)}`) : `${r.kind === 'free' ? 'VAPAALYÖNTI' : 'SISÄÄNLYÖNTI'}: ${names[r.team]}`) : keeperHolds(world) ? `SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : '';
-  let text = show ? CALLS[e.type] : hint, cls: string = show ? e.type : hint ? 'hint' : '';
-  if (show && e.type === 'draw') text = local ? `${names[e.team]} VOITTI ALOITUKSEN!` : e.team === 'home' ? 'ALOITUS VOITETTU!' : 'VASTUSTAJA VEI ALOITUKSEN';
-  if (show && e.type === 'early') text = local ? `${names[e.team]} HÄTÄILI!` : e.team === 'home' ? 'LIIAN AIKAISIN!' : 'VASTUSTAJA HÄTÄILI!';
-  if (show && e.type === 'foul') { const n = world.fouls[e.team][e.who!] ?? 1; text = `${n > 1 ? `${n}. ` : ''}RIKE! ${e.who} ${who(e.team, e.who)}`; }
-  if (show && e.type === 'penalty') text = `JÄÄHY ${world.rules.penalty} S! ${e.who} ${who(e.team, e.who)}`;
-  if (show && e.type === 'argue') text = `${e.who} ${who(e.team, e.who)} KINASTELEE TUOMARIN KANSSA`;
-  if (show && e.type === 'mouth') text = `JÄÄHY SUUNSOITOSTA! ${e.who} ${who(e.team, e.who)}`;
-  if (show && e.type === 'injury') text = `LOUKKAANTUMINEN! ${e.who} ${who(e.team, e.who)}`;
-  const way = world.roam && `HYÖKKÄÄ ${world.roam.down ? 'ALAS' : 'YLÖS'}`;
+  const hint = r ? (r.stage === 'ready' && mine ? whose + (r.kind === 'free' ? tx`SYÖTÄ (${key('pass', side)}, ${key('lob', side)}) TAI LAUO (${key('shoot', side)})` : tx`SYÖTÄ: ${key('pass', side)} tai ${key('lob', side)}`) : `${r.kind === 'free' ? tx('VAPAALYÖNTI') : tx('SISÄÄNLYÖNTI')}: ${names[r.team]}`) : keeperHolds(world) ? tx`SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : '';
+  let text = show ? tx(CALLS[e.type]) : hint, cls: string = show ? e.type : hint ? 'hint' : '';
+  if (show && e.type === 'draw') text = local ? tx`${names[e.team]} VOITTI ALOITUKSEN!` : e.team === 'home' ? tx('ALOITUS VOITETTU!') : tx('VASTUSTAJA VEI ALOITUKSEN');
+  if (show && e.type === 'early') text = local ? tx`${names[e.team]} HÄTÄILI!` : e.team === 'home' ? tx('LIIAN AIKAISIN!') : tx('VASTUSTAJA HÄTÄILI!');
+  if (show && e.type === 'foul') { const n = world.fouls[e.team][e.who!] ?? 1; text = tx`${n > 1 ? `${n}. ` : ''}RIKE! ${e.who} ${who(e.team, e.who)}`; }
+  if (show && e.type === 'penalty') text = tx`JÄÄHY ${world.rules.penalty} S! ${e.who} ${who(e.team, e.who)}`;
+  if (show && e.type === 'argue') text = tx`${e.who} ${who(e.team, e.who)} KINASTELEE TUOMARIN KANSSA`;
+  if (show && e.type === 'mouth') text = tx`JÄÄHY SUUNSOITOSTA! ${e.who} ${who(e.team, e.who)}`;
+  if (show && e.type === 'injury') text = tx`LOUKKAANTUMINEN! ${e.who} ${who(e.team, e.who)}`;
+  const way = world.roam && tx`HYÖKKÄÄ ${world.roam.down ? tx('ALAS') : tx('YLÖS')}`;
   if (way && !show && world.time - world.roam!.at < 1.5) { text = way; cls = 'hint'; }
-  if (show && e.type === 'goal' && world.drill) text = way ? `MAALI!\n${way}` : 'MAALI!';
-  else if (show && e.type === 'goal' && world.goal) text = `${world.goal.hook ? 'ILMAVEIVI!' : 'MAALI!'}\n${world.goal.by} ${who(e.team, world.goal.by)}${world.goal.assist === null ? '' : ` (${who(e.team, world.goal.assist)})`}`;
-  if (world.solo?.stage === 'ready') { cls = 'hint'; text = `LÄHDE YLÖS, VETO ${key('shoot')}`; }
+  if (show && e.type === 'goal' && world.drill) text = way ? `${tx('MAALI!')}\n${way}` : tx('MAALI!');
+  else if (show && e.type === 'goal' && world.goal) text = `${world.goal.hook ? tx('ILMAVEIVI!') : tx('MAALI!')}\n${world.goal.by} ${who(e.team, world.goal.by)}${world.goal.assist === null ? '' : ` (${who(e.team, world.goal.assist)})`}`;
+  if (world.solo?.stage === 'ready') { cls = 'hint'; text = tx`LÄHDE YLÖS, VETO ${key('shoot')}`; }
   const d = world.draw;
   if (d) {
     cls = d.stage === 'live' ? 'now' : d.stage === 'wait' ? 'count' : 'hint';
-    text = d.stage === 'live' ? 'NYT!' : d.stage === 'wait' ? `${Math.ceil(d.whistle - d.t)}\nVALITSE SUUNTA, PILLISTÄ ${local ? 'SYÖTTÖ' : key('pass')}` : replay.on ? '' : 'ALOITUS';
+    text = d.stage === 'live' ? tx('NYT!') : d.stage === 'wait' ? `${Math.ceil(d.whistle - d.t)}\n${tx`VALITSE SUUNTA, PILLISTÄ ${local ? tx('SYÖTTÖ') : key('pass')}`}` : replay.on ? '' : tx('ALOITUS');
   }
   // Maalivahdin aika syöttää: iso laskuri, joka on tärkeämpi kuin torjunnasta kertova teksti
   const team = keeperHolds(world) ? 'home' : keeperHolds(world, 'away') ? 'away' : null;
   if (team && world.ai && !d && !r) {
     const left = Math.ceil(world.players[world.ball.owner!].hold);
-    cls = left > 1 ? 'count big' : 'count big last'; text = `${left}\n${local ? `${names[team]}: SYÖTÄ MAALIVAHDILLA (${key('pass', team)})` : team === 'home' ? `SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : 'VASTUSTAJAN MAALIVAHTI'}`;
+    cls = left > 1 ? 'count big' : 'count big last'; text = `${left}\n${local ? tx`${names[team]}: SYÖTÄ MAALIVAHDILLA (${key('pass', team)})` : team === 'home' ? tx`SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : tx('VASTUSTAJAN MAALIVAHTI')}`;
   }
   if (world.breakTime > 0) { cls = 'goal'; text = menu.isOpen ? '' : breakHead(); }
   if (world.solo && world.shootout) {
     const s = world.solo, number = world.players[s.slot].number, name = `${number} ${who(s.team, number)}`, own = s.team === 'home' || local !== null;
     cls = s.end === 'goal' ? 'goal' : 'hint';
-    text = s.end ? (s.end === 'goal' ? `MAALI!\n${name}` : s.end === 'save' ? 'TORJUNTA!' : s.end === 'miss' ? 'OHI!' : 'PALLO PYSÄHTYI!')
-      : s.stage === 'live' ? '' : `${names[s.team]}: ${name}${own ? `\nLÄHDE ${s.team === 'home' ? 'YLÖS' : 'ALAS'}, VETO ${key('shoot', s.team)}` : ''}`;
+    text = s.end ? (s.end === 'goal' ? `${tx('MAALI!')}\n${name}` : s.end === 'save' ? tx('TORJUNTA!') : s.end === 'miss' ? tx('OHI!') : tx('PALLO PYSÄHTYI!'))
+      : s.stage === 'live' ? '' : `${names[s.team]}: ${name}${own ? `\n${tx`LÄHDE ${s.team === 'home' ? tx('YLÖS') : tx('ALAS')}, VETO ${key('shoot', s.team)}`}` : ''}`;
   }
-  if (drill?.stage === 'after' && drill.result && !show) { text = VERDICTS[drill.result]; cls = 'hint'; }
+  if (drill?.stage === 'after' && drill.result && !show) { text = tx(VERDICTS[drill.result]); cls = 'hint'; }
   if (world.over || notice || drill?.stage === 'done') text = '';
   setText(hud.call, text);
   hud.call.className = cls;
@@ -1077,12 +1094,12 @@ function drawAfter() {
   box.classList.toggle('ask', ceremony.asking);
   if (ceremony.stage === 'trophy') {
     const s = store.seasons[seasonKind()!]!, h = ceremony.holder, name = h && cards.home.find((c) => c.number === h.number)?.name;
-    (ceremony.asking ? ['', 'Ohitetaanko varmasti?', '', `${skip}: kyllä, ohita   ${padTalk ? key('shoot') : 'Esc'}: jatka juhlia`]
-      : [formatOf(s).name, `${names.home} VOITTI!`, h ? `${TROPHIES[s.format].name}: ${h.number} ${name ?? ''}` : TROPHIES[s.format].name, `${skip}: ohita`]).forEach((t, i) => setText(box.children[i], t));
+    (ceremony.asking ? ['', tx('Ohitetaanko varmasti?'), '', tx`${skip}: kyllä, ohita   ${padTalk ? key('shoot') : 'Esc'}: jatka juhlia`]
+      : [tx(formatOf(s).name), tx`${names.home} VOITTI!`, h ? `${tx(TROPHIES[s.format].name)}: ${h.number} ${name ?? ''}` : tx(TROPHIES[s.format].name), tx`${skip}: ohita`]).forEach((t, i) => setText(box.children[i], t));
     return;
   }
-  if (ceremony.stage === 'medals') { const s = store.seasons[seasonKind()!]!; [formatOf(s).name, 'MITALIEN JAKO', names.home, `${skip}: ohita`].forEach((t, i) => setText(box.children[i], t)); return; }
-  [shake ? 'KIITOS PELISTÄ!' : 'OTTELUN PARAS PELAAJA', shake ? scoreLine() : praise.name, shake ? '' : `${praise.team}: ${praise.why}`, `${padTalk ? key('pass') : 'Enter'}: ohita`].forEach((t, i) => setText(box.children[i], t));
+  if (ceremony.stage === 'medals') { const s = store.seasons[seasonKind()!]!; [tx(formatOf(s).name), tx('MITALIEN JAKO'), names.home, tx`${skip}: ohita`].forEach((t, i) => setText(box.children[i], t)); return; }
+  [shake ? tx('KIITOS PELISTÄ!') : tx('OTTELUN PARAS PELAAJA'), shake ? scoreLine() : praise.name, shake ? '' : `${praise.team}: ${praise.why}`, tx`${padTalk ? key('pass') : 'Enter'}: ohita`].forEach((t, i) => setText(box.children[i], t));
 }
 
 // ---------- Silmukka ----------
@@ -1174,7 +1191,7 @@ async function setFull(on: boolean) {
   } catch { /* selain ei salli: peli jatkuu ikkunassa */ }
 }
 /** Esc koko näytöllä: kysytään ensin. Esc, Enter ja välilyönti poistuvat, muu näppäin jatkaa. */
-function askLeave(what: 'full' | 'off' = 'full') { leaving = what; setText($('#unfulltext'), what === 'off' ? 'Lopetetaanko ottelu ja palataan päävalikkoon?' : 'Poistutaanko koko näytöltä?'); setText($('#unfull .go'), what === 'off' ? 'Lopeta' : 'Poistu'); keys.clear(); tapped.clear(); $('#unfull').hidden = false; setText($('#unfull small'), padTalk ? `${key('pass')}: ${what === 'off' ? 'lopeta' : 'poistu'}   Muu nappi: jatka` : `Esc, Enter tai välilyönti: ${what === 'off' ? 'lopeta' : 'poistu'}   Muu näppäin: jatka`); }
+function askLeave(what: 'full' | 'off' = 'full') { leaving = what; setText($('#unfulltext'), what === 'off' ? tx('Lopetetaanko ottelu ja palataan päävalikkoon?') : tx('Poistutaanko koko näytöltä?')); setText($('#unfull .go'), what === 'off' ? tx('Lopeta') : tx('Poistu')); keys.clear(); tapped.clear(); $('#unfull').hidden = false; setText($('#unfull small'), padTalk ? tx`${key('pass')}: ${what === 'off' ? tx('lopeta') : tx('poistu')}   Muu nappi: jatka` : tx`Esc, Enter tai välilyönti: ${what === 'off' ? tx('lopeta') : tx('poistu')}   Muu näppäin: jatka`); }
 /** Sammutusnappi: koko näyttö pois ja päävalikkoon. Kesken olevassa ottelussa kysytään ensin. */
 function shutDown() { void setFull(false); showMenu(); }
 $('#off').addEventListener('pointerdown', (e) => e.preventDefault());
@@ -1194,15 +1211,17 @@ addEventListener('keydown', (e) => {
     if (!e.repeat && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) leaveFull(['Escape', 'Enter', 'NumpadEnter', 'Space'].includes(e.code));
   } else if (e.code === 'Escape' && !e.repeat && document.fullscreenElement && !menu.isBinding && !ceremony.asking) { e.preventDefault(); e.stopImmediatePropagation(); askLeave(); }
 }, true);
-const fullButton = $('#full');
 fullButton.hidden = !canFull;
 fullButton.addEventListener('pointerdown', (e) => e.preventDefault()); // näppäimistö jää pelille
 fullButton.onclick = () => { void setFull(!document.fullscreenElement); fullButton.blur(); };
 addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && leaving === 'full') leaveFull(false); // selain poistui itse
-  const on = document.fullscreenElement !== null, text = on ? 'Poistu koko näytöltä' : 'Koko näyttö';
-  fullButton.setAttribute('aria-pressed', String(on)); fullButton.setAttribute('aria-label', text); fullButton.title = text;
+  showFull();
 });
+function showFull() {
+  const on = document.fullscreenElement !== null, text = on ? tx('Poistu koko näytöltä') : tx('Koko näyttö');
+  fullButton.setAttribute('aria-pressed', String(on)); fullButton.setAttribute('aria-label', text); fullButton.title = text;
+}
 /** Osoitteen lopussa #kaksinpeli: suoraan lähiverkon otteluun. */
 const byHash = () => { if (location.hash === HASH && LAN && HOME_NET) joinDuel({ kind: 'duel', via: 'lan' }); };
 addEventListener('hashchange', byHash);

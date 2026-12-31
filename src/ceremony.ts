@@ -1,4 +1,5 @@
 // Ottelun jälkeen: kättelyjono ja ottelun paras pelaaja. Vain näyttämistä varten, joten toimii samoin yksin- ja kaksinpelissä.
+import { count, tx } from './lang.ts';
 import { GOAL } from './config.ts';
 import { emptyStat, type Stat, type Team, type World } from './sim.ts';
 import { SEAT_X, seatY, type Walker } from './bench.ts';
@@ -21,8 +22,8 @@ export function bestPlayer(w: World, first: Team = 'home'): Best {
 }
 /** Perustelu tilastoista. */
 export function merits(b: Best): string {
-  const n = (v: number, one: string, many: string) => (v > 0 ? [`${v} ${v === 1 ? one : many}`] : []);
-  return [...n(b.stat.goals, 'maali', 'maalia'), ...n(b.stat.assists, 'syöttö', 'syöttöä'), ...n(b.saves, 'torjunta', 'torjuntaa'), ...(b.keeper ? [] : n(b.stat.shots, 'laukaus kohti maalia', 'laukausta kohti maalia'))].join(', ') || 'Vahvaa työtä koko ottelun';
+  const n = (v: number, forms: string) => (v > 0 ? [count(v, forms)] : []);
+  return [...n(b.stat.goals, 'maali|maalia'), ...n(b.stat.assists, 'syöttö|syöttöä'), ...n(b.saves, 'torjunta|torjuntaa'), ...(b.keeper ? [] : n(b.stat.shots, 'laukaus kohti maalia|laukausta kohti maalia'))].join(', ') || tx('Vahvaa työtä koko ottelun');
 }
 
 export type Actor = { team: Team | 'ref' | 'lady' | 'gent'; number: number; hand: 1 | -1; keeper: boolean; x: number; y: number; vx: number; vy: number; facing: number; stride: number; medal?: boolean; act: 'none' | 'shake' | 'cheer' | 'lift' | 'arms' | 'bench' | 'give' | 'bring' | 'clap' | Grief }; // bench = istuu vaihtopenkillä

@@ -1,6 +1,7 @@
 // Valittavat taktiikat. Pelaajilla on tehtäviä, ei kiinteitä paikkoja: kun joku juoksee pois,
 // lähin ottaa hänen tehtävänsä. Ilman valintaa (plan = null) tätä tiedostoa ei käytetä lainkaan.
 // Koordinaatit ovat joukkueen omia: hyökkäyssuunta on -y, oma maali kohdassa y = +GOAL.line.
+import { tx } from './lang.ts';
 import { GOAL } from './config.ts';
 import { QUARTER, goTo, type Command } from './ai.ts';
 import { DT, MATCH, levelOf, padOf, random, type Level, type Player, type Team, type World } from './sim.ts';
@@ -72,7 +73,7 @@ export function addFree(name: string, info: string) { if (!PICKS.some((p) => p.i
 export type Tactic = { pick: Pick; own: Plan };
 /** Valittu taktiikka. null = joukkue pelaa ilman kuvioita. */
 export const planOf = (t: Tactic): Plan | null => (t.pick === 'free' ? null : { ...(t.pick === 'own' ? t.own : PICKS.find((p) => p.id === t.pick)!.plan!) });
-export const tacticName = (t: Tactic) => (t.pick === 'own' ? `Oma (${planName(t.own)})` : PICKS.find((p) => p.id === t.pick)!.name);
+export const tacticName = (t: Tactic) => (t.pick === 'own' ? tx`Oma (${planName(t.own)})` : tx(PICKS.find((p) => p.id === t.pick)!.name));
 /** was = vanhan tallennuksen valinta ajalta, jolloin taktiikat sai pois päältä. */
 export function cleanTactic(v: unknown, was: { on: unknown; plan: unknown }): Tactic {
   const t = (typeof v === 'object' && v ? v : {}) as Partial<Tactic>;
@@ -81,7 +82,7 @@ export function cleanTactic(v: unknown, was: { on: unknown; plan: unknown }): Ta
   return { pick: was.on === true ? PICKS.find((p) => p.plan && samePlan(p.plan, own))?.id ?? 'own' : 'balance', own };
 }
 export const samePlan = (a: Plan, b: Plan) => a.attack === b.attack && a.defence === b.defence;
-export const planName = (p: Plan) => `${ATTACKS[p.attack].name}, ${DEFENCES[p.defence].name}`;
+export const planName = (p: Plan) => `${tx(ATTACKS[p.attack].name)}, ${tx(DEFENCES[p.defence].name)}`;
 
 const flip = (t: Team) => (t === 'home' ? 1 : -1);
 const own = (p: Spot, m: number): Spot => ({ x: p.x * m, y: p.y * m });
@@ -434,5 +435,5 @@ const HINT_A: Record<Attack, string> = { rotate: 'vaihtaa paikkoja jatkuvasti', 
 /** Vihje pelaajalle vastustajan vaihdosta. Tyhjä, jos mikään ei muuttunut. */
 export function planHint(was: Plan, now: Plan): string {
   const parts = [was.defence !== now.defence && HINT_D[now.defence], was.attack !== now.attack && HINT_A[now.attack]].filter((x) => x);
-  return parts.length ? `Vastustaja vaihtoi taktiikkaa: se ${parts.join(' ja ')}.` : '';
+  return parts.length ? tx`Vastustaja vaihtoi taktiikkaa: se ${parts.map((x) => tx(x as string)).join(tx(' ja '))}.` : '';
 }

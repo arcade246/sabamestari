@@ -1,4 +1,5 @@
 // Harjoittelu: samaa erikoistilannetta toistetaan sarjana. Joka toisto alkaa valmiista asetelmasta ja päättyy tulokseen.
+import { tx } from './lang.ts';
 import { GOAL } from './config.ts';
 import { ROAM, startRoam } from './roam.ts';
 import { DT, HITIN, MATCH, newGame, startRestart, startSolo, step, type Input, type Stat, type Team, type World } from './sim.ts';
@@ -121,14 +122,14 @@ export function stepDrill(w: World, d: Drill, input: Input) {
 }
 
 export const isDone = (d: Drill) => d.stage === 'done';
-export const drillName = (d: Drill) => d.setup.kind === 'roam' ? 'Vapaa harjoitus' : `${DRILLS.find((k) => k.kind === d.setup.kind)!.one} ${d.n}/${d.setup.total}`;
+export const drillName = (d: Drill) => d.setup.kind === 'roam' ? tx('Vapaa harjoitus') : `${tx(DRILLS.find((k) => k.kind === d.setup.kind)!.one)} ${d.n}/${d.setup.total}`;
 export const VERDICTS: Record<Outcome, string> = { goal: 'MAALI!', save: 'TORJUTTU', miss: 'EI MAALIA', lost: 'PALLO MENETETTY', kept: 'EI VETOA', halt: 'PALLO EI EDENNYT', won: 'ALOITUS VOITETTU!', beaten: 'VASTUSTAJA VEI ALOITUKSEN' };
 /** Sarjan yhteenveto tulosnäyttöön. */
 export function summary(d: Drill): { head: string; text: string } {
   const count = (o: Outcome) => d.results.filter((r) => r === o).length, good = count(d.setup.kind === 'draw' ? 'won' : 'goal');
-  if (d.setup.kind === 'draw') return { head: `${good}/${d.setup.total}`, text: `Aloituksia voitettu ${good}, hävitty ${count('beaten')}` };
-  if (d.setup.kind === 'solo') return { head: `${good}/${d.setup.total}`, text: `Maaleja ${good}, torjuttu ${count('save')}, ohi tai tolppaan ${count('miss')}, pallo ei edennyt ${count('halt')}` };
-  return { head: `${good}/${d.setup.total}`, text: `Maaleja ${good}, torjuttu ${count('save')}, ohi, tolppaan tai blokkiin ${count('miss')}, pallo menetetty ${count('lost')}, ei vetoa ${count('kept')}` };
+  if (d.setup.kind === 'draw') return { head: `${good}/${d.setup.total}`, text: tx`Aloituksia voitettu ${good}, hävitty ${count('beaten')}` };
+  if (d.setup.kind === 'solo') return { head: `${good}/${d.setup.total}`, text: tx`Maaleja ${good}, torjuttu ${count('save')}, ohi tai tolppaan ${count('miss')}, pallo ei edennyt ${count('halt')}` };
+  return { head: `${good}/${d.setup.total}`, text: tx`Maaleja ${good}, torjuttu ${count('save')}, ohi, tolppaan tai blokkiin ${count('miss')}, pallo menetetty ${count('lost')}, ei vetoa ${count('kept')}` };
 }
 export function cleanDrill(v: unknown): DrillSetup {
   const s = (typeof v === 'object' && v ? v : {}) as Partial<DrillSetup>;

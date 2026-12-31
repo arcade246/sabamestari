@@ -1,4 +1,5 @@
 // Valikon pieni kenttäkuva: näyttää valitun taktiikan liikkeen samoilla paikoilla kuin peli.
+import { tx } from './lang.ts';
 import { GOAL, RINK } from './config.ts';
 import { posts, share, stations, type Attack, type Defence, type Job, type Plan, type Post } from './plans.ts';
 import { gap, sign, type Spot } from './tactics.ts';
@@ -57,7 +58,7 @@ export class PlanDemo {
     if (this.runner >= 0) { const a = this.men[this.runner], b = this.to[this.runner]; c.strokeStyle = '#ffe14a'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(X(a.x), Y(a.y)); c.lineTo(X(b.x), Y(b.y)); c.stroke(); c.setLineDash([]); }
     this.men.forEach((p, n) => {
       c.beginPath(); c.arc(X(p.x), Y(p.y), 7, 0, 7); c.fillStyle = shirt; c.fill(); c.strokeStyle = '#14172b'; c.stroke();
-      c.fillStyle = ink; c.font = 'bold 9px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('LSLPP'[n], X(p.x), Y(p.y) + 0.5);
+      c.fillStyle = ink; c.font = 'bold 9px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(tx('LSLPP')[n], X(p.x), Y(p.y) + 0.5);
     });
     c.beginPath(); c.arc(X(this.ball.x) + 6, Y(this.ball.y) - 6, 3.5, 0, 7); c.fillStyle = '#ffe14a'; c.fill(); c.strokeStyle = '#14172b'; c.stroke();
   }

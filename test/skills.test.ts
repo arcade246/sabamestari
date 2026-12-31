@@ -62,7 +62,7 @@ test('39 joukkuetta neljässä sarjassa: keskiarvot 4, 3, 2,5 ja 1,5, vanhat jou
     console.log(d.name, levels.map((v) => v.toFixed(2)).join(' '), 'ka', avg(levels).toFixed(2));
     assert.ok(Math.abs(avg(levels) - d.stars) < 0.05, d.name); assert.ok(levels.every((v) => Math.abs(v - d.stars) < 0.55), d.name);
   });
-  assert.deepEqual([RIVALS[0].name, RIVALS[14].name], ['Kuusiniemen Karhut', 'Hiekkaharjun Hurjat']); // tallennukset viittaavat indekseihin
+  assert.deepEqual([RIVALS[0].name, RIVALS[14].name], ['Kalliolan Kanuuna', 'Hiekkaharjun Hurjat']); // tallennukset viittaavat indekseihin
   assert.ok(RIVALS.every((r) => r.name.length <= 20));
   assert.deepEqual([cleanStore({ rival: 38 }).rival, cleanStore({ rival: 39 }).rival, cleanStore({ mate: 38 }).mate], [38, TULI, 38]);
   for (let seed = 0; seed < 50; seed++) assert.ok(createSeason('cup16', 'normal', 2, seed).teams.slice(1).every((c) => RIVALS[c].division < 3));

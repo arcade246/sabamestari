@@ -1,4 +1,5 @@
 // Peliohjaimet: raakatiedon luku, oletusnapit ja nappien asetus. Ei tiedä selaimesta eikä pelistä, joten kaiken voi testata.
+import { tx } from './lang.ts';
 import { ACTIONS, type Action } from './keys.ts';
 
 /** alt = toinen taso kahden napin ohjaimelle: pohjassa syöttö on ilmasyöttö ja veto harhautus. */
@@ -144,13 +145,15 @@ const PS = ['✕ (alhaalla)', '◯ (oikealla)', '□ (vasemmalla)', '△ (ylhä�
 // Samat ohjaimet silloin, kun selain ei tunnista nappijärjestystä
 const PS_RAW = [PS[2], PS[0], PS[1], PS[3], ...PS.slice(4, 12), 'PS', 'Kosketuslevy'], XBOX_RAW = [...STD.slice(0, 6), 'Back / Select', 'Start', 'Vasen tatti', 'Oikea tatti'];
 const BIT = ['A (oikealla)', 'B (alhaalla)', '', 'X (ylhäällä)', 'Y (vasemmalla)', '', 'L', 'R', 'L2', 'R2', 'Select', 'Start'];
+/** Napin nimi valitulla kielellä: A (alhaalla), Risti ↑. */
+const label = (name: string) => { const m = name.match(/^(\S+) (\(.+\))$/), d = name.match(/^Risti (.)$/); return m ? tx(`{0} ${m[2]}`, m[1]) : d ? tx('Risti {0}', d[1]) : tx(name); };
 export function bindName(p: Known, bind: string, chosen: PadKind | 'auto' = 'auto'): string {
   const n = Number(bind.slice(1).replace(/\D/g, '')), std = p.mapping === 'standard', kind = padKind(p, chosen);
   const names = kind === 'ps' ? (std ? PS : PS_RAW) : kind === 'xbox' ? (std ? STD : XBOX_RAW) : chosen === 'auto' && is8bitdo(p.id) ? BIT : std ? STD.map((q, i) => (i > 11 && i < 16 ? q : '')) : [];
-  if (bind[0] === 'b') return names[n] || `Nappi ${n + 1}`;
-  if (bind[0] === 'h') return `Risti ${{ u: '↑', d: '↓', l: '←', r: '→' }[bind.slice(-1)]}`;
+  if (bind[0] === 'b') return label(names[n] ?? '') || tx`Nappi ${n + 1}`;
+  if (bind[0] === 'h') return tx`Risti ${{ u: '↑', d: '↓', l: '←', r: '→' }[bind.slice(-1)]}`;
   const plus = bind.endsWith('+');
-  return n === 0 ? `Tatti ${plus ? '→' : '←'}` : n === 1 ? `Tatti ${plus ? '↓' : '↑'}` : `Akseli ${n + 1}${plus ? '+' : '-'}`;
+  return n === 0 ? tx`Tatti ${plus ? '→' : '←'}` : n === 1 ? tx`Tatti ${plus ? '↓' : '↑'}` : tx`Akseli ${n + 1}${plus ? '+' : '-'}`;
 }
 /** Napin lyhyt nimi pelin ohjeisiin: A, LT, SELECT + A. */
 export function padKey(p: { id: string; mapping: string }, s: PadSetup, action: PadAction): string {

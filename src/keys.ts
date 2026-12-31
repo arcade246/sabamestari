@@ -1,4 +1,5 @@
 // Näppäimet: toiminnot, oletukset, nimet ja ohje. Näppäin tallennetaan paikkana (code), joten asettelu ei vaikuta.
+import { lang, tx } from './lang.ts';
 export type Action = 'up' | 'down' | 'left' | 'right' | 'pass' | 'lob' | 'shoot' | 'deke' | 'sprint' | 'change' | 'pause';
 export type Keys = Record<Action, string>;
 export const DEFAULT_KEYS: Keys = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', pass: 'KeyA', lob: 'KeyQ', shoot: 'KeyW', deke: 'KeyS', sprint: 'KeyD', change: 'Tab', pause: 'KeyP' };
@@ -13,9 +14,14 @@ const NAMES: Record<string, string> = {
   Backslash: "'", IntlBackslash: '<', Backquote: '§', Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End', PageUp: 'Page Up', PageDown: 'Page Down',
   NumpadAdd: 'Num +', NumpadSubtract: 'Num -', NumpadMultiply: 'Num *', NumpadDivide: 'Num /', NumpadDecimal: 'Num ,', NumpadEnter: 'Num Enter',
 };
+/** Näppäimistön omat kirjaimet: esimerkiksi ranskalaisessa A ja Q ovat vaihtaneet paikkaa. */
+let letters: { get(code: string): string | undefined } | null = null;
+export const setLetters = (map: typeof letters) => { letters = map; };
+const AZERTY = new Map([['KeyA', 'q'], ['KeyQ', 'a'], ['KeyW', 'z'], ['KeyZ', 'w'], ['KeyM', ',']]);
+const letter = (code: string) => { const c = (letters ?? (lang() === 'fr' ? AZERTY : null))?.get(code); return c && (code.startsWith('Key') || /^\p{L}$/u.test(c)) ? c.toUpperCase() : undefined; };
 /** Näppäimen nimi, tai null jos sitä ei voi valita (Esc, Ctrl, Alt, F-näppäimet). */
 export function keyName(code: string): string | null {
-  return NAMES[code] ?? code.match(/^(?:Key|Digit)(.)$/)?.[1] ?? code.match(/^Numpad(\d)$/)?.[1].replace(/^/, 'Num ') ?? null;
+  return letter(code) ?? (NAMES[code] && tx(NAMES[code])) ?? code.match(/^(?:Key|Digit)(.)$/)?.[1] ?? code.match(/^Numpad(\d)$/)?.[1].replace(/^/, 'Num ') ?? null;
 }
 /** Vaihda toiminnon näppäin. Jos näppäin on jo käytössä, toiminnot vaihtavat näppäimiä keskenään. */
 export function bind(keys: Keys, action: Action, code: string): boolean {
@@ -32,12 +38,12 @@ export function cleanKeys(v: unknown): Keys {
 }
 /** Pelin ohje nykyisillä näppäimillä. */
 export function helpLines(keys: Keys): string[] {
-  const n = (a: Action) => keyName(keys[a])!, move = ['up', 'down', 'left', 'right'].every((a) => keys[a as Action].startsWith('Arrow')) ? 'Nuolet' : `${n('up')} ${n('down')} ${n('left')} ${n('right')}`;
+  const n = (a: Action) => keyName(keys[a])!, move = ['up', 'down', 'left', 'right'].every((a) => keys[a as Action].startsWith('Arrow')) ? tx('Nuolet') : `${n('up')} ${n('down')} ${n('left')} ${n('right')}`;
   return [
-    `${move}: liiku ja tähtää, ${n('sprint')}: spurtti`, `${n('sprint')} pallollista päin: olkapäätaklaus`,
-    `${n('pass')}: syöttö omalle, pitkä: laitaan tai tilaan`, `${n('pass')} ilman palloa: vaihda, pohjassa: vartioi`, `${n('pass')}, kun maalivahdilla on pallo: syöttö`,
-    `${n('lob')}: ilmasyöttö omalle, pitkä: yli puoli kenttää`, `${n('shoot')}: veto, tarkin merkkiviivojen kohdalla`, `${n('shoot')} paikaltaan tai sivulta tulevaan syöttöön: lämäri`, `Vedon peruminen: ${n('pass')} syöttää, ${n('deke')} harhauttaa`,
-    `${n('shoot')} ilman palloa: kova taklaus pallolliseen`, `${n('shoot')} kahdesti maalin takana: ilmaveivi`, `${n('deke')}: spin-o-rama, pitkä: kärkiveivi`, `${n('deke')} ilman palloa: riisto ja syötönkatko, kaukana vaihto`, `${n('deke')} pohjassa kauempana: blokkaa veto polvi maassa`,
-    `${n('change')}: manuaalivaihto, väsynein pois, vaparissa koko kentällinen`, `${n('pause')} / Esc: tauko`, `Aloitus: valitse suunta, ${n('pass')} heti pillistä`,
+    tx`${move}: liiku ja tähtää, ${n('sprint')}: spurtti`, tx`${n('sprint')} pallollista päin: olkapäätaklaus`,
+    tx`${n('pass')}: syöttö omalle, pitkä: laitaan tai tilaan`, tx`${n('pass')} ilman palloa: vaihda, pohjassa: vartioi`, tx`${n('pass')}, kun maalivahdilla on pallo: syöttö`,
+    tx`${n('lob')}: ilmasyöttö omalle, pitkä: yli puoli kenttää`, tx`${n('shoot')}: veto, tarkin merkkiviivojen kohdalla`, tx`${n('shoot')} paikaltaan tai sivulta tulevaan syöttöön: lämäri`, tx`Vedon peruminen: ${n('pass')} syöttää, ${n('deke')} harhauttaa`,
+    tx`${n('shoot')} ilman palloa: kova taklaus pallolliseen`, tx`${n('shoot')} kahdesti maalin takana: ilmaveivi`, tx`${n('deke')}: spin-o-rama, pitkä: kärkiveivi`, tx`${n('deke')} ilman palloa: riisto ja syötönkatko, kaukana vaihto`, tx`${n('deke')} pohjassa kauempana: blokkaa veto polvi maassa`,
+    tx`${n('change')}: manuaalivaihto, väsynein pois, vaparissa koko kentällinen`, tx`${n('pause')} / Esc: tauko`, tx`Aloitus: valitse suunta, ${n('pass')} heti pillistä`,
   ];
 }

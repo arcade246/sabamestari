@@ -1,6 +1,7 @@
 // Pelaajien ominaisuudet 1,0-5,0 tähteä puolen tähden välein ja niiden vaikutus kentällä. Kolme tähteä on peruspeli ilman muutoksia.
 
 /** Taitojen järjestys pelaajakorteissa. Maalivahdilla on omat kolme taitoa. */
+import { dec } from './lang.ts';
 export const SKILLS = [
   { name: 'Kovuus', info: 'Vetokovuus: laukauksen nopeus' }, { name: 'Tarkkuus', info: 'Vetotarkkuus: laukauksen hajonta' }, { name: 'Syöttö', info: 'Syötön tarkkuus ja hieman kovuutta' },
   { name: 'Nopeus', info: 'Juoksun ja spurtin nopeus' }, { name: 'Kestävyys', info: 'Energian kulutus ja palautuminen' }, { name: 'Pelinluku', info: 'Riistot, syötönkatkot, blokit ja tietokoneen reagointi' },
@@ -29,7 +30,7 @@ export const teamLevel = (skills: number[][]) => mean(skills.map(mean));
 export const teamStars = (skills: number[][]) => half(teamLevel(skills));
 /** Tähdet merkkeinä. ⯪ on puoliksi täynnä oleva tähti, ja molemmat piirtää pelin oma fontti (tools/stars.py). */
 export const starText = (n: number) => '★'.repeat(Math.floor(n)) + (n % 1 ? '⯪' : '');
-export const skillText = (n: number) => String(n).replace('.', ',');
+export const skillText = (n: number) => dec(n);
 
 /** Pelaajatyypit: poikkeamat pelaajan omasta tasosta, summa aina 0. */
 const TYPES = {

@@ -24,6 +24,12 @@ Pelin äänet on leikattu ja sekoitettu [Freesoundin](https://freesound.org) ä�
 - Pilli ja torvi: [218318](https://freesound.org/s/218318/), [568995](https://freesound.org/s/568995/), [538422](https://freesound.org/s/538422/), [702099](https://freesound.org/s/702099/)
 - Yleisö: [412160](https://freesound.org/s/412160/), [268932](https://freesound.org/s/268932/), [406214](https://freesound.org/s/406214/), [397434](https://freesound.org/s/397434/), [346689](https://freesound.org/s/346689/), [221568](https://freesound.org/s/221568/), [365132](https://freesound.org/s/365132/), [264378](https://freesound.org/s/264378/), [577098](https://freesound.org/s/577098/), [557189](https://freesound.org/s/557189/), [264499](https://freesound.org/s/264499/), [619007](https://freesound.org/s/619007/)
 
+## Kielet
+
+Peli on suomeksi, ruotsiksi, tšekiksi, saksaksi (Sveitsi ja Saksa), ranskaksi ja englanniksi. Kieli valitaan alkunäkymän lipuista tai päävalikon asetuksista, ja uusi pelaaja saa selaimensa kielen. Nimet: Säbämestari, Innebandymästaren, Florbalový mistr, Unihockey-Meister (Sveitsi), Floorball-Meister (Saksa), Champion de floorball ja Floorball Champion.
+
+Tekstit ovat kansiossa `src/lang`, yksi teksti riviä kohden. Suomenkielinen teksti on avain: koodissa kirjoitetaan `tx('Jatka')` ja sanakirjaan lisätään rivi. Saksan saksa tehdään Sveitsin saksasta säännöillä (`src/lang.ts`). Testi kertoo, jos käännös puuttuu.
+
 ## Kehittäminen
 
 ```

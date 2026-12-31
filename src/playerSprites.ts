@@ -1,6 +1,7 @@
 // Hahmot: yksinkertainen 3D-luuranko piirretään kapseleina pieneen pikselikuvaan.
 // Näin sama animaatio saadaan 16 suuntaan ja molemmille kätisyyksille.
 import { CARRY, DEKE_BLADE, SPRITE, type DekeArm } from './config.ts';
+import { HAIRS, SKINS, hairOf, skinOf } from './people.ts';
 import { Buf, shade, type Canvas } from './raster.ts';
 import type { Team } from './sim.ts';
 import { AWAY_KIT, HOME_KIT, REF_KITS, inkOn, type Kit } from './teams.ts';
@@ -37,6 +38,14 @@ export function setKit(team: Team | 'ref', kit: Kit) {
   KIT[team] = dress(kit, old.keeper, old.stick, old.blade);
   for (const key of cache.keys()) if (key.startsWith(`${team}|`)) cache.delete(key);
 }
+/** Pelaajien ulkonäkö pelinumeroittain. */
+const faces: Record<Team, Map<number, number>> = { home: new Map(), away: new Map() };
+export function setFaces(team: Team, cards: { number: number; look: number }[]) {
+  const old = faces[team], now = new Map(cards.map((c) => [c.number, c.look]));
+  if (old.size === now.size && [...now].every(([n, v]) => old.get(n) === v)) return;
+  faces[team] = now;
+  for (const key of cache.keys()) if (key.startsWith(`${team}|`)) cache.delete(key);
+}
 /** Paidan kuvio pikseleinä rinnan keskikohdasta. */
 function fabric(k: Kit, x: number, y: number): number {
   const period = k.wide ? 6 : 3, on = k.wide ? 3 : 1, mod = (v: number) => ((v % period) + period) % period;
@@ -48,8 +57,6 @@ function fabric(k: Kit, x: number, y: number): number {
     : k.pattern === 'quarters' ? x >= 0 !== y >= -1 : false;
   return second ? k.second : k.jersey;
 }
-const SKINS = [0xf2bf98, 0xe3a77f, 0xf2bf98, 0xb97a50];
-const HAIRS = [0x4a2f1c, 0xd9a94e, 0x1f1b22, 0x7b4a24, 0xa8442a];
 
 const lerp = (a: V, b: V, t: number): V => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
@@ -72,7 +79,8 @@ function render(spec: SpriteSpec): Canvas {
   const { pose, hand, frame, number } = spec;
   const arm = spec.arm ?? 'carry', dive = spec.dive ?? null, tilt = dive ? dive.side : 0;
   const kit = KIT[spec.team];
-  const skin = SKINS[number % SKINS.length], hair = kit.hair ?? HAIRS[(number * 3) % HAIRS.length];
+  const look = spec.team === 'home' || spec.team === 'away' ? faces[spec.team].get(number) ?? 0 : (number % 2) * HAIRS.length + (number % 4);
+  const skin = SKINS[skinOf(look)], hair = kit.hair ?? HAIRS[hairOf(look)];
   const buf = new Buf(W, H), zbuf = new Float32Array(W * H).fill(-1e9);
   const ang = (spec.dir / DIRS) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
   const { scale: S, ground: G, up: U } = SPRITE;

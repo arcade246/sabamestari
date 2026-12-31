@@ -1,12 +1,14 @@
 // Pelaajakortit: jokaisen joukkueen 11 pelaajaa nimineen, numeroineen ja tilastoineen.
+import { lang, type Lang } from './lang.ts';
+import { drawFaces, drawSquad, validLook, type Person } from './people.ts';
 import { emptyStat, type Stat, type World, type Team } from './sim.ts';
 import { diceOf, drawOwnSkills, drawSkills, drawSubSkills, levelFor, validSkill } from './skills.ts';
 import { RIVALS } from './teams.ts';
 
 /** Kaikki tilastot tallennetaan korttiin samoilla nimillä kuin ottelussa. */
 const STATS = Object.keys(emptyStat()) as (keyof Stat)[];
-/** games = pelatut ottelut. Muut kertyvät otteluista. skill = ominaisuudet tähtinä (skills.ts). */
-export type Card = { name: string; number: number; games: number; skill: number[] } & Stat;
+/** games = pelatut ottelut. Muut kertyvät otteluista. skill = ominaisuudet tähtinä (skills.ts), look = iho ja hiukset (people.ts). */
+export type Card = { name: string; number: number; games: number; skill: number[]; look: number } & Stat;
 /** Paikat kortin järjestyksen mukaan: ykköskenttä, maalivahti, kakkoskenttä. */
 export const PLACES = ['Laituri', 'Sentteri', 'Laituri', 'Puolustaja', 'Puolustaja', 'Maalivahti', 'Laituri', 'Sentteri', 'Laituri', 'Puolustaja', 'Puolustaja'];
 export const KEEPER_CARD = 5;
@@ -52,7 +54,7 @@ export const POOL = (
   'Hemmo Pirhonen, Ilari Pohjanpelto, Jirka Puhtila, Joni Rajamäki, Jooa Rantasalo, Kalevi Rautajoki, Karo Riihimäki, Kaius Ristimäki, Lauri Rönkkö, Matti Saukkola').split(', ');
 const NUMBERS = [9, 10, 17, 4, 6, 1, 22, 8, 13, 5, 3];
 
-const blank = (name: string, number: number): Card => ({ name, number, games: 0, skill: [], ...emptyStat() });
+const blank = (name: string, number: number): Card => ({ name, number, games: 0, skill: [], look: 0, ...emptyStat() });
 /** Taidot nimistä: vastustajilla aina samat, vanhan tallennuksen oma joukkue saa omansa ilman uutta arvontaa joka latauksella. */
 function withSkills(cards: Card[], club: number): Card[] {
   const dice = diceOf(cards.map((c) => c.name).join()), all = club < 0 ? drawOwnSkills(dice) : drawSkills(levelFor(RIVALS[club].rating), bestOf(club), dice);
@@ -63,8 +65,34 @@ function withSkills(cards: Card[], club: number): Card[] {
 export const bestOf = (club: number): [number, number] => [club % 3, [(club + 1) % 3, 6 + (club % 3)][club % 2]];
 /** Sukunimet: ensimmäiset 15 vastustajaa käyttävät listan 140 ensimmäistä nimeä kuten ennenkin, seuraavat uusia ja lopuksi sekoitettuna koko listaa. */
 const surname = (t: number, k: number) => LAST[t <= 15 ? k % 140 : k - 36 < LAST.length ? k - 36 : (k * 13 + 120) % LAST.length];
+/** Vastustajien pelaajat valitulla kielellä. Suomeksi nimet ovat aina samat kuin ennenkin. */
+const leagues = new Map<Lang, Person[][]>();
+function people(l: Lang, names: (club: number) => string[]): Person[][] {
+  let all = leagues.get(l);
+  if (!all) {
+    const taken = new Set<string>();
+    all = RIVALS.map((_, c) => {
+      const dice = diceOf(`${l}${c}`); if (l !== 'fi') return drawSquad(l, dice, NUMBERS.length, taken);
+      const own = names(c), looks = drawFaces('fi', own.map((n) => (ABROAD.includes(n) ? 'en' : 'fi')), dice); return own.map((name, i) => ({ name, look: looks[i] }));
+    });
+    leagues.set(l, all);
+  }
+  return all;
+}
+/** Ulkonäkö oman joukkueen vanhalle tallennukselle: aina sama samoista nimistä. */
+export function giveFaces(cards: Card[]) {
+  if (cards.every((c) => validLook(c.look))) return;
+  drawFaces('fi', cards.map(() => 'fi'), diceOf(`ulkonäkö${cards.map((c) => c.name).join()}`)).forEach((v, i) => { cards[i].look = v; });
+}
+/** Vastustajien nimet ja ulkonäkö valitulle kielelle. Numerot, tähdet ja tilastot säilyvät. */
+export const renameRivals = (rivals: Card[][]) => rivals.forEach((cards, c) => { defaultRoster(c).forEach((d, i) => { cards[i].name = d.name; cards[i].look = d.look; }); });
 /** Joukkueen alkuperäiset pelaajat. club -1 on oma joukkue, muut RIVALS-listan indeksejä. */
 export function defaultRoster(club: number): Card[] {
+  const cards = finnish(club); // tähdet lasketaan aina suomenkielisistä nimistä, joten kieli ei muuta tasoa
+  if (club < 0) { cards.forEach((c) => { c.look = -1; }); giveFaces(cards); } else people(lang(), (c) => finnish(c).map((q) => q.name))[club].forEach((p, i) => Object.assign(cards[i], p));
+  return cards;
+}
+function finnish(club: number): Card[] {
   const t = club + 1, first = t + Math.floor(t / 2), foreign = new Map([[(t * 3 + 1) % 5, first]]);
   if (t % 2) foreign.set(6 + (t * 2) % 5, first + 1); // joka toisessa joukkueessa kaksi ulkomaalaista
   return withSkills(NUMBERS.map((n, i) => {
@@ -95,17 +123,24 @@ export function cleanRoster(v: unknown, club: number): Card[] {
     let number = Number.isInteger(s.number) && s.number! >= 1 && s.number! <= 99 ? s.number! : d.number;
     while (used.has(number)) number = (number % 99) + 1;
     used.add(number);
-    return { name: cleanPlayer(s.name, d.name), number, games: count(s.games), skill: d.skill, ...statsOf(s) };
+    return { name: club < 0 ? cleanPlayer(s.name, d.name) : d.name, number, games: count(s.games), skill: d.skill, look: club < 0 ? (validLook(s.look) ? s.look : -1) : d.look, ...statsOf(s) };
   });
   if (club >= 0) return cards; // tietokonejoukkueiden taidot eivät muutu
+  giveFaces(cards);
   const kept = cards.map((_, i) => (saved[i] as Partial<Card> | null | undefined)?.skill);
   if (kept.every(validSkill)) { cards.forEach((c, i) => { c.skill = [...kept[i]!]; }); return cards; }
   return withSkills(cards, club);
 }
+/** Uudet pelaajat omaan joukkueeseen valitulla kielellä: kokoonpano ja varapelaajat. */
+export function drawPeople(random: () => number = Math.random): Person[] {
+  const size = NUMBERS.length + SUBS;
+  if (lang() !== 'fi') return drawSquad(lang(), random, size, new Set(RIVALS.flatMap((_, c) => defaultRoster(c).map((q) => q.name))));
+  const names = drawNames(random), looks = drawFaces('fi', names.map(() => 'fi'), random); return names.map((name, i) => ({ name, look: looks[i] }));
+}
 /** Uusi oma joukkue: 11 pelaajaa ja varapelaajat peräkkäin. */
 export function drawTeam(random: () => number = Math.random): Card[] {
   const skills = [...drawOwnSkills(random), ...drawSubSkills(random)], numbers = [...NUMBERS, ...SUB_NUMBERS];
-  return drawNames(random).map((n, i) => ({ ...blank(n, numbers[i]), skill: skills[i] }));
+  return drawPeople(random).map((p, i) => ({ ...blank(p.name, numbers[i]), skill: skills[i], look: p.look }));
 }
 /** Arvo oman joukkueen tähdet uudelleen nimistä: nimet, numerot ja tilastot säilyvät, samoin neljän tähden pelaajat, jos heitä on. forward = neljän tähden hyökkääjän paikka, jos se on määrätty. */
 export function redraw(roster: Card[], subs: Card[], forward?: number) {
@@ -113,15 +148,17 @@ export function redraw(roster: Card[], subs: Card[], forward?: number) {
   const all = [...drawOwnSkills(diceOf(names), forward ?? top(0, 2), top(3, 4)), ...drawSubSkills(diceOf(`vara${names}`))];
   [...roster, ...subs].forEach((c, i) => { c.skill = all[i]; });
 }
+/** Varapelaajien ulkonäkö vanhaan tallennukseen: vaaleaihoisia, joten joukkueen raja ei ylity. */
+const giveSubs = (roster: Card[]) => { const dice = diceOf(`varat${roster.map((c) => c.name).join()}`); return SUB_NUMBERS.map(() => Math.floor(dice() * 2) * 6 + Math.floor(dice() * 6)); };
 /** Varapelaajien tarkistus: puuttuvat arvotaan kokoonpanon nimistä, joten vanha tallennus saa aina samat. Numerot eroavat kokoonpanosta. */
 export function cleanSubs(v: unknown, roster: Card[]): Card[] {
-  const saved = Array.isArray(v) ? v : [], dice = diceOf(`vara${roster.map((c) => c.name).join()}`), names = drawNames(dice).filter((n) => !roster.some((c) => c.name === n)), skills = drawSubSkills(dice), used = new Set(roster.map((c) => c.number));
+  const looks = giveSubs(roster), saved = Array.isArray(v) ? v : [], dice = diceOf(`vara${roster.map((c) => c.name).join()}`), names = drawNames(dice).filter((n) => !roster.some((c) => c.name === n)), skills = drawSubSkills(dice), used = new Set(roster.map((c) => c.number));
   return SUB_NUMBERS.map((d, i) => {
     const s = (typeof saved[i] === 'object' && saved[i] ? saved[i] : {}) as Partial<Card>;
     let number = Number.isInteger(s.number) && s.number! >= 1 && s.number! <= 99 ? s.number! : d;
     while (used.has(number)) number = (number % 99) + 1;
     used.add(number);
-    return { name: cleanPlayer(s.name, names[i]), number, games: count(s.games), skill: validSkill(s.skill, 11 + i) ? [...s.skill] : skills[i], ...statsOf(s) };
+    return { name: cleanPlayer(s.name, names[i]), number, games: count(s.games), skill: validSkill(s.skill, 11 + i) ? [...s.skill] : skills[i], look: validLook(s.look) ? s.look : looks[i], ...statsOf(s) };
   });
 }
 /** Vaihda kahden kenttäpelaajan paikat. Paikat 0-10 ovat kokoonpano ja siitä eteenpäin varapelaajat. Maalivahti ei vaihda paikkaa. */
