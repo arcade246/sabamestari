@@ -79,10 +79,10 @@ function people(l: Lang, names: (club: number) => string[]): Person[][] {
   }
   return all;
 }
-/** Ulkonäkö oman joukkueen vanhalle tallennukselle: aina sama samoista nimistä. */
+/** Ulkonäkö oman joukkueen vanhalle tallennukselle: aina sama samoista nimistä. Ei vaaleiden rajaa, jotta jo nähty joukkue ei muutu. */
 export function giveFaces(cards: Card[]) {
   if (cards.every((c) => validLook(c.look))) return;
-  drawFaces('fi', cards.map(() => 'fi'), diceOf(`ulkonäkö${cards.map((c) => c.name).join()}`)).forEach((v, i) => { cards[i].look = v; });
+  drawFaces('fi', cards.map(() => 'fi'), diceOf(`ulkonäkö${cards.map((c) => c.name).join()}`), null).forEach((v, i) => { cards[i].look = v; });
 }
 /** Vastustajien nimet ja ulkonäkö valitulle kielelle. Numerot, tähdet ja tilastot säilyvät. */
 export const renameRivals = (rivals: Card[][]) => rivals.forEach((cards, c) => { defaultRoster(c).forEach((d, i) => { cards[i].name = d.name; cards[i].look = d.look; }); });

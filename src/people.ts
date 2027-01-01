@@ -95,13 +95,20 @@ export const skinOf = (look: number) => Math.floor(look / HAIRS.length), hairOf 
 export const validLook = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < SKINS.length * HAIRS.length;
 /** Montako tummaihoista joukkueessa on kunkin kielen pelissä: painot luvuille 0, 1, 2 ja 3. */
 const DARKS: Record<Lang, number[]> = { fi: [6, 4], sv: [6, 4], cs: [7, 3], en: [2, 5, 2, 1], de: [2, 5, 2, 1], ch: [2, 5, 2, 1], fr: [2, 5, 2, 1] };
-/** Hiusten värien painot HAIRS-järjestyksessä. Suomalaisista ja ruotsalaisista noin puolet on vaaleita, muista noin viidennes. */
+/** Hiusten värien painot HAIRS-järjestyksessä muunkielisissä peleissä: suomalaisista ja ruotsalaisista noin puolet on vaaleita, muista noin viidennes. */
 const NORTH = [18, 30, 7, 19, 5, 21], SOUTH = [33, 15, 20, 22, 5, 5];
-/** Ulkonäkö pelaajille. Tummaihoisuus arvotaan erikseen, eikä se riipu nimestä, paikasta tai tähdistä. */
-export function drawFaces(home: Lang, from: Lang[], random: Dice): number[] {
+/** Suomen- ja ruotsinkielisessä pelissä vaaleiden määrä arvotaan joukkueelle: painot luvuille 0, 1, 2, 3 ja 4. Suomessa 1-3, ruotsissa 2-4. Muiden väri on REST-painoista, joissa punaruskeita on noin yksi joukkueessa. */
+const BLONDS: Partial<Record<Lang, number[]>> = { fi: [0, 1, 2, 1, 0], sv: [0, 0, 1, 2, 1] }, REST = [36, 0, 24, 28, 12, 0];
+/** Ulkonäkö pelaajille. limit = vaaleiden määrän painot, null = ei rajaa. Tummaihoisuus arvotaan erikseen, eikä se riipu nimestä, paikasta tai tähdistä. */
+export function drawFaces(home: Lang, from: Lang[], random: Dice, limit = BLONDS[home] ?? null): number[] {
   const dark = new Set<number>(), free = from.map((_, i) => i);
   for (let n = weigh(DARKS[home], random); n > 0; n--) dark.add(free.splice(Math.min(free.length - 1, Math.floor(random() * free.length)), 1)[0]);
-  return from.map((l, i) => (dark.has(i) ? lookOf(DARK + weigh([1, 1], random), weigh([1, 0, 4], random)) : lookOf(weigh([2, 1], random), weigh(l === 'fi' || l === 'sv' ? NORTH : SOUTH, random))));
+  const weights = (l: Lang) => (limit ? REST : l === 'fi' || l === 'sv' ? NORTH : SOUTH);
+  const faces = from.map((l, i) => (dark.has(i) ? lookOf(DARK + weigh([1, 1], random), weigh([1, 0, 4], random)) : lookOf(weigh([2, 1], random), weigh(weights(l), random))));
+  if (limit) for (let n = weigh(limit, random); n > 0; n--) { // free = vaaleaihoiset, joita ei ole vielä valittu
+    const [i] = free.splice(Math.min(free.length - 1, Math.floor(random() * free.length)), 1); faces[i] = lookOf(skinOf(faces[i]), BLOND[weigh([3, 2], random)]);
+  }
+  return faces;
 }
 
 export type Person = { name: string; look: number };
