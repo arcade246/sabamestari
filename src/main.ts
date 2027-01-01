@@ -10,6 +10,7 @@ import { helpLines, keyName, setLetters } from './keys.ts';
 import { Buf, textWidth } from './raster.ts';
 import { REPLAY, Replay, type Scene } from './replay.ts';
 import { led } from './led.ts';
+import { Netting, sway } from './netting.ts';
 import { addMatch, shortName, type Card, renameRivals } from './players.ts';
 import { VERDICTS, createDrill, drillName, stepDrill, summary, isDone, type Drill } from './drill.ts';
 import { JANITOR, Janitor } from './janitor.ts';
@@ -32,7 +33,8 @@ import { planHint, planOf, rethink, setPlan, type Plan } from './plans.ts';
 import { HOME_NET, OWN_STAR } from './extras.ts';
 import { type Mode, calls, callsFor, seasonCalls, loadStore, rulesFor, saveStore } from './store.ts';
 import { refereeKit, RIVALS, awayKit, hex, inkOn, type Club } from './teams.ts';
-import { BOOKING, DT, SHOOTOUT, QUICK, FALL, HITIN, LEVELS, MATCH, PASS, PENALTY, defaultRules, drawTarget, emptyStat, nextPeriod, seated, skipToDraw, chargePower, meterSpread, createWorld, dekeArm, keeperHolds, misfit, newGame, nextPlayer, passPreview, step, type Input, type Player, type Team, type World } from './sim.ts';
+import type { Stance } from './keeper.ts';
+import { BOOKING, DT, SHOOTOUT, QUICK, FALL, HITIN, LEVELS, MATCH, PASS, PENALTY, defaultRules, drawTarget, emptyStat, nextPeriod, seated, skipToDraw, chargePower, meterSpread, createWorld, dekeArm, keeperHolds, throwArm, misfit, newGame, nextPlayer, passPreview, step, type Input, type Player, type Team, type World } from './sim.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
 let ctx = canvas.getContext('2d', { alpha: false })!; // vaihtuu hetkeksi hidastuksen ruutuun
@@ -492,6 +494,20 @@ function ellipse(cx: number, cy: number, rx: number, ry: number) {
   }
 }
 
+/** Maalivahdin suunta vaihtuu vasta, kun se on selvästi lähempänä seuraavaa, joten hahmo ei väpätä kahden kuvan välillä. */
+const kept = new Map<string, number>();
+function keeperDir(p: Player, i: number): number {
+  const key = `${ctx === pipCtx}${i}`, old = kept.get(key), at = (p.facing / (Math.PI * 2)) * DIRS;
+  if (old !== undefined && Math.abs(((at - old + DIRS * 20.5) % DIRS) - DIRS / 2) < 0.72) return old;
+  kept.set(key, dirOf(p.facing)); return dirOf(p.facing);
+}
+/** Maalivahdin perusasento: pallo kaukana, lähellä, sivulla tai maalin takana. */
+function stanceOf(p: Player): Stance {
+  if (Math.hypot(p.vx, p.vy) > 0.55) return 'step';
+  const b = view.ball, s = Math.sign(p.homeY), dy = GOAL.line - b.y * s, d = Math.hypot(b.x - p.x, b.y - p.y);
+  if (dy < 1.6 && Math.abs(b.x) > 1.3 && d < 11) return Math.sign(b.x) * -Math.sin(p.facing) > 0 ? 'right' : 'left';
+  return d > 17 ? 'rest' : d < 7 ? 'low' : 'ready';
+}
 const dirOf = (a: number) => ((Math.round((a / (Math.PI * 2)) * DIRS) % DIRS) + DIRS) % DIRS;
 
 function drawPlayer(p: Player, i: number, sx: number, sy: number, entering: boolean) {
@@ -500,9 +516,12 @@ function drawPlayer(p: Player, i: number, sx: number, sy: number, entering: bool
   const speed = entering ? 8 : Math.hypot(p.vx, p.vy);
   const happy = !view.drill && view.goalTimer > 0 && view.goalTimer < 2.9 && view.event?.type === 'goal' && view.event.team === p.team && p.down <= 0;
   // Erätauolla ja aloitukseen juostessa maalivahti on pystyssä
-  const upright = p.role === 'G' && (happy || view.breakTime > 0 || view.over || (view.draw?.stage === 'setup' && Math.hypot(p.x - p.homeX, p.y - p.homeY) > 0.2));
+  const arms = p.role === 'G' ? throwArm(p) : null;
+  const upright = p.role === 'G' && (p.up >= 0.3 || happy || view.breakTime > 0 || view.over || (view.draw?.stage === 'setup' && Math.hypot(p.x - p.homeX, p.y - p.homeY) > 0.2));
   let pose: Pose = 'idle', frame = Math.floor(view.time * 1.6 + i * 0.37) % 2;
-  if (p.role === 'G' && !upright) pose = 'goalie';
+  const stance = p.role === 'G' && !upright ? stanceOf(p) : undefined;
+  if (stance) { pose = 'goalie'; if (stance === 'step') frame = Math.floor((p.stride / (Math.PI * 2)) * 4) % 4; }
+  else if (upright && p.up >= 0.3 && p.up < 0.75) { pose = 'kneel'; frame = 0; } // nousee tai laskeutuu
   else if (p.down > 0) {
     // Vatsalleen, selälleen tai istualleen. Selältä noustaan istumaan ja istualta polvelle
     const lying = p.down > FALL.rise, way = p.fell % 3;
@@ -529,6 +548,7 @@ function drawPlayer(p: Player, i: number, sx: number, sy: number, entering: bool
     if (p.charge.move === 'slap') arm = c < 0.2 ? 'load1' : c < 0.45 ? 'load2' : 'load3';
     else if (p.charge.move === 'wrist') arm = 'press';
   } else if (p.swing) arm = p.swing.move === 'slap' || p.swing.move === 'wrist' || p.swing.move === 'poke' ? p.swing.move : 'pass';
+  if (arms) arm = arms;
   if (happy) {
     // Tuuletus: kädet ylhäällä, paikallaan hypitään
     arm = 'cheer';
@@ -541,7 +561,7 @@ function drawPlayer(p: Player, i: number, sx: number, sy: number, entering: bool
   const jump = party && party.act !== 'jump' && party.act !== 'run' ? party.lift + (party.act === 'on' ? Math.floor(view.time * 6 + i) % 2 : 0) : happy && speed <= 0.6 ? Math.round(Math.abs(Math.sin(view.time * 7 + i * 1.3)) * 7) : 0;
   ctx.fillStyle = 'rgba(8,12,40,.32)';
   ellipse(sx + 1, sy, p.role === 'G' ? 13 : 10, 4);
-  ctx.drawImage(playerSprite({ team: p.team, hand: p.hand, number: p.number, pose, dir: dirOf(p.facing), frame, arm, dive: upright ? null : p.save, keeper: upright }), sx - ANCHOR.x, sy - jump - ANCHOR.y);
+  ctx.drawImage(playerSprite({ team: p.team, hand: p.hand, number: p.number, pose, dir: p.role === 'G' ? keeperDir(p, i) : dirOf(p.facing), frame, arm, save: upright ? null : p.save, stance, keeper: upright }), sx - ANCHOR.x, sy - jump - ANCHOR.y);
   if (arguing) drawTag(['#!&', '!?#', '&#!'][Math.floor(view.time * 2.5) % 3], sx, sy - 54);
   if (p.star > 0 && !arguing) drawStar(sx, sy - 52 - jump, p.star);
   if (p.down > FALL.rise) {
@@ -753,6 +773,12 @@ function drawBall(x: number, ground: number, z: number) {
 type Trail = { x: number; y: number; z: number }[];
 const trails: { game: Trail; replay: Trail } = { game: [], replay: [] };
 const fires = { game: new Fire(), replay: new Fire() };
+const nets = { game: new Netting(), replay: new Netting() };
+/** Maalin kuva: paikallaan valmis, heiluessa piirretään uudelleen. */
+function goalImage(s: -1 | 1, net: Netting) {
+  const hits = net.of(s, view.time);
+  return hits.length ? buildGoal(s < 0, (x, y, v) => sway(hits, view.time, x, y, v)) : s < 0 ? goals.far : goals.near;
+}
 
 /** Laidan yli hyppäävän korkeus pikseleinä. */
 const lift = (x: number) => Math.round(hop(x) * SPRITE.scale * SPRITE.up);
@@ -863,7 +889,8 @@ function drawScene(slow: boolean) {
   for (const q of scene.walkers) if (q.pose !== 'sit' && (!ceremony.on || q.hurt)) items.push({ y: q.y, draw: () => drawWalker(q, X(q.x), Y(q.y) - lift(q.x)) });
   if (!ceremony.on) items.push({ y: view.ref.y, draw: () => drawRef(X(view.ref.x), Y(view.ref.y)) });
   // Maalissa oleva pallo piirretään verkon oikealle puolelle
-  const inNet = view.goalTimer > 0 ? Math.sign(ball.y) * GOAL.line : ball.y;
+  const held = ball.owner !== null && view.players[ball.owner].role === 'G' ? view.players[ball.owner] : null; // kädessä oleva pallo piirretään hahmon päälle
+  const inNet = held ? held.y + 0.01 : view.goalTimer > 0 ? Math.sign(ball.y) * GOAL.line : ball.y;
   if (ball.kind === 'shot' && ball.owner === null && view.goalTimer <= 0) trail.push({ x: ball.x, y: ball.y, z: ball.z });
   else trail.length = 0;
   if (trail.length > 6) trail.shift();
@@ -882,8 +909,10 @@ function drawScene(slow: boolean) {
     });
     if (!view.restart?.fly) drawBall(X(ball.x), Y(ball.y), ball.z);
   } });
-  for (const s of [-1, 1]) items.push({ y: s * GOAL.line + (s > 0 ? 0.05 : -0.05), draw: () =>
-    ctx.drawImage(s < 0 ? goals.far : goals.near, X(0) - GOAL_ANCHOR.x, Y(s * GOAL.line) - GOAL_ANCHOR.y) });
+  const netting = slow ? nets.replay : nets.game;
+  netting.update(view);
+  for (const s of [-1, 1] as const) items.push({ y: s * GOAL.line + (s > 0 ? 0.05 : -0.05), draw: () =>
+    ctx.drawImage(goalImage(s, netting), X(0) - GOAL_ANCHOR.x, Y(s * GOAL.line) - GOAL_ANCHOR.y) });
   // Etulaita peittää kaiken takanaan: mailat eivät saa näkyä sen alapuolella.
   const r = RINK.corner, side = RINK.halfW, end = RINK.halfL - 0.3;
   ctx.save();
@@ -932,7 +961,7 @@ function drawScene(slow: boolean) {
   else if (!ceremony.cup && star?.act === 'cheer') drawPaper(X(star.x), Y(star.y));
   for (const preview of previews) if (preview.air) drawLine(preview.path.map((q) => ({ x: X(q.x), y: Y(q.y) - Math.round(q.z * SPRITE.scale * SPRITE.up) })), lineColor);
   if (view.draw && !demo && !replay.on) for (const t of humans()) drawAimMark(X, Y, t);
-  if (!demo) for (const t of humans()) { const c = padIn(t), me = view.players[c.controlled]; drawPower(me, X(me.x), Y(me.y), c.hold); }
+  if (!demo) for (const t of humans()) { const c = padIn(t), me = view.players[keeperHolds(view, t) ? ball.owner! : c.controlled]; drawPower(me, X(me.x), Y(me.y), c.hold); }
   drawHitInClock(X, Y);
   ctx.restore();
   ctx.drawImage(arena.front, ax, ay);
@@ -1049,6 +1078,7 @@ function drawHud() {
   const r = world.restart, side: Team = r?.team ?? 'home', mine = r !== null && (side === 'home' || local !== null), whose = local ? `${names[side]}: ` : '';
   const hint = r ? (r.stage === 'ready' && mine ? whose + (r.kind === 'free' ? tx`SYÖTÄ (${key('pass', side)}, ${key('lob', side)}) TAI LAUO (${key('shoot', side)})` : tx`SYÖTÄ: ${key('pass', side)} tai ${key('lob', side)}`) : `${r.kind === 'free' ? tx('VAPAALYÖNTI') : tx('SISÄÄNLYÖNTI')}: ${names[r.team]}`) : keeperHolds(world) ? tx`SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : '';
   let text = show ? tx(CALLS[e.type]) : hint, cls: string = show ? e.type : hint ? 'hint' : '';
+  if (show && e.type === 'save' && e.grip) text = tx('LIIMAUS!');
   if (show && e.type === 'draw') text = local ? tx`${names[e.team]} VOITTI ALOITUKSEN!` : e.team === 'home' ? tx('ALOITUS VOITETTU!') : tx('VASTUSTAJA VEI ALOITUKSEN');
   if (show && e.type === 'early') text = local ? tx`${names[e.team]} HÄTÄILI!` : e.team === 'home' ? tx('LIIAN AIKAISIN!') : tx('VASTUSTAJA HÄTÄILI!');
   if (show && e.type === 'foul') { const n = world.fouls[e.team][e.who!] ?? 1; text = tx`${n > 1 ? `${n}. ` : ''}RIKE! ${e.who} ${who(e.team, e.who)}`; }
@@ -1068,7 +1098,7 @@ function drawHud() {
   }
   // Maalivahdin aika syöttää: iso laskuri, joka on tärkeämpi kuin torjunnasta kertova teksti
   const team = keeperHolds(world) ? 'home' : keeperHolds(world, 'away') ? 'away' : null;
-  if (team && world.ai && !d && !r) {
+  if (team && world.ai && !d && !r && !world.players[world.ball.owner!].throw && !(show && e.grip)) {
     const left = Math.ceil(world.players[world.ball.owner!].hold);
     cls = left > 1 ? 'count big' : 'count big last'; text = `${left}\n${local ? tx`${names[team]}: SYÖTÄ MAALIVAHDILLA (${key('pass', team)})` : team === 'home' ? tx`SYÖTÄ MAALIVAHDILLA: ${key('pass')}` : tx('VASTUSTAJAN MAALIVAHTI')}`;
   }
@@ -1103,7 +1133,7 @@ function drawAfter() {
 }
 
 // ---------- Silmukka ----------
-function startReplay(goal: number) { sound.play({ id: 'slowmo', vol: 0.8, x: 0 }); replayed = goal; replay.start(goal); trails.replay.length = 0; fires.replay.reset(); pipCam.x = world.ball.x * PX; pipCam.y = world.ball.y * PY * 0.75; }
+function startReplay(goal: number) { sound.play({ id: 'slowmo', vol: 0.8, x: 0 }); replayed = goal; replay.start(goal); trails.replay.length = 0; fires.replay.reset(); nets.replay.reset(); pipCam.x = world.ball.x * PX; pipCam.y = world.ball.y * PY * 0.75; }
 function moveCamera() {
   if (world.breakTime > 0 || world.over) { camY += ((ceremony.cup ? -32 : 0) - camY) * (1 - Math.exp(-3 * DT)); return; } // penkit näkyviin
   if (world.solo) { camY += (world.ball.y * PY - 8 - camY) * (1 - Math.exp(-5 * DT)); return; }

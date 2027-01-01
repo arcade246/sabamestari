@@ -163,20 +163,28 @@ function seatFans(): Fan[] {
 }
 
 /** Maalikehikko. far = yläpään maali, jonka suu on katsojaan päin. Ankkuri: maaliviivan keskikohta. */
-export const GOAL_ANCHOR = { x: 26, y: 40 };
-export function buildGoal(far: boolean): Canvas {
-  const b = new Buf(52, 60), H = 25, hw = Math.round(GOAL.halfW * PX);
+export const GOAL_ANCHOR = { x: 28, y: 40 };
+/** sway = verkon poikkeama kohdassa x, y maaliviivan keskeltä, v = 0 suulla ja 1 takana. Putket pysyvät paikoillaan. */
+export function buildGoal(far: boolean, sway?: (x: number, y: number, v: number) => [number, number]): Canvas {
+  const b = new Buf(56, 64), H = 25, hw = Math.round(GOAL.halfW * PX);
   const dy = Math.round(GOAL.depth * PY) * (far ? -1 : 1);
   const cx = GOAL_ANCHOR.x, y = GOAL_ANCHOR.y, bw = hw - 3, bh = 14;
   const red = 0xe0383a, dark = 0x8e1f28;
   // Verkko: takaseinä ja katto
   const top = y - H, backTop = y + dy - bh, backBottom = y + dy;
-  const net = (x: number, yy: number) => { b.set(x, yy, (x + yy) % 3 === 0 || (x - yy + 300) % 3 === 0 ? 0xeef2fa : 0x18203c, (x + yy) % 3 === 0 || (x - yy + 300) % 3 === 0 ? 0.75 : 0.3); };
+  const net = (x: number, yy: number, fx = x, fy = yy) => { const cord = (fx + fy) % 3 === 0 || (fx - fy + 300) % 3 === 0; b.set(x, yy, cord ? 0xeef2fa : 0x18203c, cord ? 0.75 : 0.3); };
   const y0 = Math.min(top, backTop), y1 = Math.max(y, backBottom);
-  for (let yy = y0; yy <= y1; yy++) for (let x = -hw; x <= hw; x++) {
+  const inside = (x: number, yy: number) => {
     // reuna kapenee taaksepäin
     const t = far ? Math.min(1, Math.max(0, (y - yy) / -dy)) : Math.min(1, Math.max(0, (yy - y) / dy));
-    if (Math.abs(x) <= hw - 3 * t) net(cx + x, yy);
+    return yy >= y0 && yy <= y1 && Math.abs(x) <= hw - 3 * t;
+  };
+  const give = sway ? 9 : 0; // heiluva verkko pullistuu putkien yli
+  for (let yy = y0 - give; yy <= y1 + give; yy++) for (let x = -hw - give; x <= hw + give; x++) {
+    if (!sway) { if (inside(x, yy)) net(cx + x, yy); continue; }
+    const v = far ? (y - yy) / (y - y0) : (yy - y0) / (y1 - y0), [mx, my] = sway(x, yy - y, Math.min(1, Math.max(0, v)));
+    const fx = Math.round(x - mx), fy = Math.round(yy - my);
+    if (inside(fx, fy)) net(cx + x, yy, cx + fx, fy);
   }
   const back = () => {
     b.line(cx - bw, backBottom, cx + bw, backBottom, dark); b.line(cx - bw, backTop, cx + bw, backTop, dark);

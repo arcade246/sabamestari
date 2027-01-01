@@ -128,7 +128,7 @@ test('A: maalivahti syöttää maata pitkin nuolen suuntaan, muuten odottaa', ()
   for (const side of [-1, 1]) {
     const w = hold(5); run(w, idle, 90); assert.equal(w.ball.owner, 5); // ei heitä itsestään heti
     step(w, { ...idle, x: side, y: -0.7, passLow: true }); assert.equal(w.ball.owner, 5);
-    step(w, idle); // suunta jää voimaan, vaikka nuoli nousee samalla
+    step(w, idle); assert.ok(w.players[5].throw); for (let n = 0; w.ball.owner === 5 && n < 45; n++) step(w, idle); // suunta jää voimaan, vaikka nuoli nousee samalla
     assert.equal(w.ball.owner, null);
     const to = w.passTarget!; assert.ok(w.players[to].x * side > 1); assert.equal(w.controlled, to);
     let z = 0, k = 0; while (w.ball.owner === null && k++ < 120) { step(w, idle); z = Math.max(z, w.ball.z); }
@@ -137,7 +137,7 @@ test('A: maalivahti syöttää maata pitkin nuolen suuntaan, muuten odottaa', ()
   const w = hold(9); run(w, idle, Math.ceil(KEEPER.wait / DT) - 3); assert.equal(w.ball.owner, 5); run(w, idle, 5); // aika loppui: vastustajan sisäänlyönti kulmasta
   assert.equal(w.event?.type, 'late'); assert.equal(w.restart?.team, 'away'); assert.equal(w.restart?.kind, 'in'); assert.ok(w.restart!.y > 15 && Math.abs(w.restart!.x) > 8);
   const slow = hold(9); slow.level = 'easy'; run(slow, idle, Math.ceil((KEEPER.wait * LEVELS.easy.speed) / DT) - 3); assert.equal(slow.ball.owner, 5); run(slow, idle, 5); assert.ok(slow.restart, 'kolme todellista sekuntia myös helpolla');
-  const late = hold(9); run(late, idle, 120); run(late, { ...idle, x: 1, y: -0.7, passLow: true }, 75); assert.equal(late.restart, null); assert.notEqual(late.ball.owner, 5); // nappi pohjassa: syöttö lähtee
+  const late = hold(9); run(late, idle, 120); run(late, { ...idle, x: 1, y: -0.7, passLow: true }, 75); run(late, idle, 40); assert.equal(late.restart, null); assert.notEqual(late.ball.owner, 5); // nappi pohjassa: syöttö lähtee
 });
 
 test('puolustuspään vapari: yksi pelaaja kiertää maalin edustalla ja käy kulmissa, Q syöttää hänelle', () => {

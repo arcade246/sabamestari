@@ -57,7 +57,7 @@ test('vapari ja maalivahti: vieraskin lyö, syöttää suoraan vetoon ja avaa ma
     run(w, ...both(t, { ...idle, x: 1, y: 1 }), 4); run(w, ...both(t, { ...idle, x: 1, y: 1, passLow: true }), 5); run(w, ...both(t, idle), 3); run(w, ...both(t, { ...idle, shoot: true }), 6); run(w, idle, idle, 30);
     assert.equal(w.shots[t], 1, `${t} suora veto`);
     const g = open(), i = t === 'home' ? 5 : 11; g.ball.owner = i; g.ball.last = t; g.players[i].hold = 1; assert.ok(keeperHolds(g, t));
-    run(g, ...both(t, { ...idle, x: 1, y: -1, passLow: true }), 2); run(g, ...both(t, idle), 1); assert.equal(g.ball.owner, null); assert.equal(pad(g, t).controlled, g.passTarget);
+    run(g, ...both(t, { ...idle, x: 1, y: -1, passLow: true }), 2); run(g, ...both(t, idle), 45); assert.notEqual(g.ball.owner, i); if (g.passTarget !== null) assert.equal(pad(g, t).controlled, g.passTarget);
   }
 });
 

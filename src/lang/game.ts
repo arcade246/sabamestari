@@ -61,6 +61,7 @@ Lopeta harjoitus ¦ End practice ¦ Avsluta träningen ¦ Training beenden ¦ Uk
 Odotetaan toista pelaajaa. ¦ Waiting for the other player. ¦ Väntar på den andra spelaren. ¦ Warten auf den anderen Spieler. ¦ Čeká se na druhého hráče. ¦ En attente de l'autre joueur.
 MAALI! ¦ GOAL! ¦ MÅL! ¦ TOR! ¦ GÓL! ¦ BUT !
 TORJUNTA! ¦ SAVE! ¦ RÄDDNING! ¦ PARADE! ¦ ZÁKROK! ¦ ARRÊT !
+LIIMAUS! ¦ WHAT A CATCH! ¦ KLISTRAD! ¦ FESTGEHALTEN! ¦ CHYCENO! ¦ CAPTÉ !
 TOLPPA! ¦ POST! ¦ STOLPE! ¦ PFOSTEN! ¦ TYČ! ¦ POTEAU !
 BLOKKI! ¦ BLOCK! ¦ BLOCK! ¦ BLOCK! ¦ BLOK! ¦ BLOQUÉ !
 PALLO IRTI! ¦ LOOSE BALL! ¦ LÖS BOLL! ¦ BALL FREI! ¦ VOLNÝ MÍČ! ¦ BALLE LIBRE !

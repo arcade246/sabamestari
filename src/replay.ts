@@ -7,7 +7,7 @@ export type Scene = { w: World; walkers: Walker[]; offsets: { x: number; y: numb
 export const REPLAY = { before: 2.4, after: 0.45, wait: 2.2, guard: 0.3 }; // s ennen ja jälkeen maalin, juhlinta ennen hidastusta, vahinkopainallusten suoja
 
 const copy = (p: Player): Player => ({ ...p, charge: p.charge && { ...p.charge }, swing: p.swing && { ...p.swing }, deke: p.deke && { ...p.deke }, hook: p.hook && { ...p.hook },
-  tackle: p.tackle && { ...p.tackle }, block: p.block && { ...p.block }, save: p.save && { ...p.save } });
+  tackle: p.tackle && { ...p.tackle }, block: p.block && { ...p.block }, save: p.save && { ...p.save }, throw: p.throw && { ...p.throw } });
 const mid = (a: number, b: number, t: number) => (Math.abs(a - b) > 1.5 ? b : a + (b - a) * t);
 
 /** Kuva kahden tilanteen väliltä, t = 0-1. */

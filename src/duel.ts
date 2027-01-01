@@ -80,6 +80,7 @@ const swap = <T>(r: Record<Team, T>): Record<Team, T> => ({ home: r.away, away: 
 function turnPlayer(p: Player): Player {
   return { ...at(p), team: foe(p.team), homeX: -p.homeX, homeY: -p.homeY, vx: -p.vx, vy: -p.vy, facing: half(p.facing),
     swing: p.swing && { ...p.swing, dir: half(p.swing.dir) }, hook: p.hook && { ...p.hook, side: -p.hook.side as 1 | -1, from: at(p.hook.from) }, deke: p.deke && { ...p.deke, dir: half(p.deke.dir) },
+    throw: p.throw && { ...p.throw, dir: half(p.throw.dir), aim: at(p.throw.aim) },
     tackle: p.tackle && { ...p.tackle, dir: half(p.tackle.dir), target: slot(p.tackle.target) } };
 }
 const turnPad = (c: Pad): Pad => ({

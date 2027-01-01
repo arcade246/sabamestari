@@ -1,6 +1,7 @@
 // Hahmot: yksinkertainen 3D-luuranko piirretään kapseleina pieneen pikselikuvaan.
 // Näin sama animaatio saadaan 16 suuntaan ja molemmille kätisyyksille.
 import { CARRY, DEKE_BLADE, SPRITE, type DekeArm } from './config.ts';
+import { gloveAt, saveBody, saveStage, stanceBody, type Save, type Stance, type ThrowArm, type V } from './keeper.ts';
 import { HAIRS, SKINS, hairOf, skinOf } from './people.ts';
 import { Buf, shade, type Canvas } from './raster.ts';
 import type { Team } from './sim.ts';
@@ -12,13 +13,11 @@ const W = 76, H = 74, OUTLINE = 0x14172b;
 
 export type Pose = 'idle' | 'run' | 'sprint' | 'sit' | 'goalie' | 'tackle' | 'down' | 'back' | 'bum' | 'kneel'; // down, back ja bum = kaatuneena vatsallaan, selällään ja istuallaan
 /** Mailan liike: kuljetus, lämärin nosto kolmessa vaiheessa ja saattoliikkeet. */
-export type Arm = 'carry' | 'load1' | 'load2' | 'load3' | 'press' | 'slap' | 'wrist' | 'pass' | 'poke' | 'hang' | 'up' | 'cheer' | 'guitar' | 'mop' | 'shake' | 'lift' | 'slump' | 'whistle' | 'point' | 'give' | 'bring' | 'clap' | 'rage' | DekeArm; // whistle = käsi ylhäällä ja pilli suussa, point = osoittaa eteen, give = ojentaa mitalin, bring = pokaali sylissä, rage = huitoo penkillä, lift = pokaali pään päällä, slump = pää painuksissa. // shake = oikea käsi kättelyyn, maila vasemmassa.
+export type Arm = 'carry' | 'load1' | 'load2' | 'load3' | 'press' | 'slap' | 'wrist' | 'pass' | 'poke' | 'hang' | 'up' | 'cheer' | 'guitar' | 'mop' | 'shake' | 'lift' | 'slump' | 'whistle' | 'point' | 'give' | 'bring' | 'clap' | 'rage' | ThrowArm | DekeArm; // whistle = käsi ylhäällä ja pilli suussa, point = osoittaa eteen, give = ojentaa mitalin, bring = pokaali sylissä, rage = huitoo penkillä, lift = pokaali pään päällä, slump = pää painuksissa. // shake = oikea käsi kättelyyn, maila vasemmassa.
 // // hang ja up = ilman mailaa, cheer = tuuletus kädet ylhäällä
-export type Dive = { side: 1 | -1; high: boolean } | null;
 /** staff = toimitsija, janitor = huoltomies, lady ja gent = palkintojen jakajat. */
 export type Who = Team | 'ref' | 'staff' | 'janitor' | 'lady' | 'gent';
-export type SpriteSpec = { keeper?: boolean; /* maalivahti pystyssä: juoksu, seisominen, tuuletus */ team: Who; hand: 1 | -1; number: number; pose: Pose; dir: number; frame: number; arm?: Arm; dive?: Dive; medal?: boolean };
-type V = [f: number, s: number, z: number]; // eteen, oikealle, ylös
+export type SpriteSpec = { keeper?: boolean; /* maalivahti pystyssä: juoksu, seisominen, tuuletus */ team: Who; hand: 1 | -1; number: number; pose: Pose; dir: number; frame: number; arm?: Arm; save?: Save | null; stance?: Stance; /* maalivahti polvillaan: torjunta tai perusasento */ medal?: boolean };
 
 const cache = new Map<string, Canvas>();
 type Look = Kit & { trim: number; digit: number; keeper: number; stick: number; blade: number; long?: boolean; cap?: number; gown?: boolean; hair?: number }; // gown = pitkä mekko, long = pitkät housut
@@ -69,7 +68,7 @@ function joint(a: V, b: V, len: number, hint: V): V {
 }
 
 export function playerSprite(s: SpriteSpec): Canvas {
-  const key = `${s.team}|${s.hand}|${s.number}|${s.pose}|${s.dir}|${s.frame}|${s.arm ?? 'carry'}|${s.keeper ? 'k' : ''}${s.medal ? 'm' : ''}${s.dive ? s.dive.side + (s.dive.high ? 'h' : 'l') : ''}`;
+  const key = `${s.team}|${s.hand}|${s.number}|${s.pose}|${s.dir}|${s.frame}|${s.arm ?? 'carry'}|${s.keeper ? 'k' : ''}${s.medal ? 'm' : ''}${s.pose === 'goalie' ? (s.save ? `${s.save.style}${s.save.side}${saveStage(s.save.t)}` : s.stance ?? 'ready') : ''}`;
   let c = cache.get(key);
   if (!c) cache.set(key, (c = render(s)));
   return c;
@@ -77,7 +76,7 @@ export function playerSprite(s: SpriteSpec): Canvas {
 
 function render(spec: SpriteSpec): Canvas {
   const { pose, hand, frame, number } = spec;
-  const arm = spec.arm ?? 'carry', dive = spec.dive ?? null, tilt = dive ? dive.side : 0;
+  const arm = spec.arm ?? 'carry';
   const kit = KIT[spec.team];
   const look = spec.team === 'home' || spec.team === 'away' ? faces[spec.team].get(number) ?? 0 : (number % 2) * HAIRS.length + (number % 4);
   const skin = SKINS[skinOf(look)], hair = kit.hair ?? HAIRS[hairOf(look)];
@@ -113,21 +112,23 @@ function render(spec: SpriteSpec): Canvas {
 
   const keeper = pose === 'goalie', gear = keeper || !!spec.keeper, sit = pose === 'sit', moving = pose === 'run' || pose === 'sprint' || pose === 'tackle';
   const ph = (frame / RUN_FRAMES) * Math.PI * 2;
-  const breathe = pose === 'idle' || keeper ? (frame % 2) * 0.025 : 0;
+  const body = keeper ? (spec.save ? saveBody(spec.save, saveStage(spec.save.t)) : stanceBody(spec.stance ?? 'ready', frame)) : null, throwing = arm === 'ball' || arm === 'back' || arm === 'under' || arm === 'high' || arm === 'top' || arm === 'down' ? arm : null;
+  const breathe = pose === 'idle' ? (frame % 2) * 0.025 : 0;
   const kneel = pose === 'kneel';
-  const lean = arm === 'slump' ? 0.3 : kit.gown || kit.long && spec.team === 'gent' ? 0.04 : kneel ? 0.16 : pose === 'tackle' ? 0.46 : pose === 'down' ? 0.05 : flat ? 0.02 : floor ? -0.1 + (frame % 2) * 0.05 : pose === 'sprint' ? 0.27 : pose === 'run' ? 0.17 : sit ? 0.08 : 0.13;
+  const lean = body ? body.lean + (throwing === 'under' ? 0.1 : 0) : throwing ? { ball: 0.08, back: 0.3, under: 0.36, high: -0.12, top: 0.06, down: 0.4 }[throwing] : arm === 'slump' ? 0.3 : kit.gown || kit.long && spec.team === 'gent' ? 0.04 : kneel ? 0.16 : pose === 'tackle' ? 0.46 : pose === 'down' ? 0.05 : flat ? 0.02 : floor ? -0.1 + (frame % 2) * 0.05 : pose === 'sprint' ? 0.27 : pose === 'run' ? 0.17 : sit ? 0.08 : 0.13;
   const jersey = gear ? kit.keeper : kit.jersey, sleeve = gear ? kit.keeper : kit.sleeves;
 
   // Lantio, rinta, pää
-  const hipZ = keeper ? 0.46 : sit ? 0.45 : floor ? 0.14 : kneel ? 0.5 : moving ? 0.8 + 0.05 * Math.abs(Math.sin(ph)) : 0.78 - breathe;
+  const hipZ = body ? body.hip[2] : sit ? 0.45 : floor ? 0.14 : kneel ? 0.5 : moving ? 0.8 + 0.05 * Math.abs(Math.sin(ph)) : 0.78 - breathe;
   const twist = moving ? Math.cos(ph) * 0.07 : 0;
-  const chest: V = [lean, tilt * 0.2, hipZ + 0.45 - Math.abs(tilt) * 0.05], head: V = [lean * 1.35 + 0.03, tilt * 0.34, hipZ + 0.84 - Math.abs(tilt) * 0.1];
-  limb([0, 0, hipZ + 0.05], [lean * 0.4, 0, hipZ + 0.2], 0.19, 0.2, gear ? jersey : kit.shorts);
+  const hs = body?.hip[1] ?? 0, cs = body?.chest ?? 0, drop = body?.drop ?? 0;
+  const chest: V = [lean, cs, hipZ + 0.45 - Math.abs(cs) * 0.25 - drop * 0.5], head: V = [lean * 1.35 + 0.03, body?.head ?? 0, hipZ + 0.84 - Math.abs(body?.head ?? 0) * 0.25 - drop];
+  limb([0, hs, hipZ + 0.05], [lean * 0.4, hs + (cs - hs) * 0.4, hipZ + 0.2], 0.19, 0.2, gear ? jersey : kit.shorts);
   const mid = project([lean * 0.8, 0, hipZ + 0.36]), mx = Math.round(mid[0]), my = Math.round(mid[1]);
   const shirt = gear || kit.pattern === 'plain' ? jersey : (x: number, y: number) => fabric(kit, x - mx, y - my);
-  limb([lean * 0.35, 0, hipZ + 0.2], chest, 0.19, 0.2, shirt);
+  limb([lean * 0.35, hs + (cs - hs) * 0.35, hipZ + 0.2], chest, 0.19, 0.2, shirt);
   limb([chest[0] + twist, chest[1] - 0.13, chest[2] + 0.02], [chest[0] - twist, chest[1] + 0.13, chest[2] + 0.02], 0.155, 0.155, shirt);
-  limb([lean, chest[1], hipZ + 0.52], head, 0.08, 0.08, skin);
+  limb([lean, chest[1], chest[2] + 0.07], head, 0.08, 0.08, skin);
   limb(head, head, 0.175, 0.175, gear ? 0xe9edf5 : skin);
   if (gear) {
     const m: V = [head[0] + 0.06, head[1], head[2] - 0.03];
@@ -158,26 +159,18 @@ function render(spec: SpriteSpec): Canvas {
   // Jalat
   for (const side of [-1, 1]) {
     const hip: V = [0, side * 0.1, hipZ];
-    if (keeper && side === tilt) {
-      // Torjuntapotku sivulle
-      const knee: V = [0.12, side * 0.42, 0.2], foot: V = [0.12, side * 0.86, 0.09];
-      limb(hip, knee, 0.15, 0.13, 0x30364a); limb(knee, foot, 0.12, 0.09, 0x30364a);
-      limb(foot, [0.18, side * 0.96, 0.09], 0.08, 0.07, 0xf5f5f5);
-      continue;
-    }
-    if (keeper) {
-      const knee: V = [0.16, side * 0.25, 0.12];
-      limb(hip, knee, 0.15, 0.13, 0x30364a); limb(knee, [-0.3, side * 0.36, 0.09], 0.12, 0.09, 0x30364a);
-      limb([-0.32, side * 0.37, 0.09], [-0.42, side * 0.4, 0.07], 0.08, 0.07, 0xf5f5f5);
+    if (body) {
+      const [knee, foot, toe] = body.legs[side as 1 | -1];
+      limb([0, hs + side * 0.1, hipZ], knee, 0.15, 0.13, 0x30364a); limb(knee, foot, 0.12, 0.09, 0x30364a); limb(foot, toe, 0.08, 0.07, 0xf5f5f5);
       continue;
     }
     if (kneel) {
       // Toinen polvi maassa, toinen jalka edessä
       const down = side === hand, knee: V = down ? [0.04, side * 0.2, 0.1] : [0.4, side * 0.2, 0.46], foot: V = down ? [-0.4, side * 0.22, 0.09] : [0.4, side * 0.22, 0.07];
-      limb(hip, lerp(hip, knee, 0.75), 0.13, 0.125, kit.shorts);
-      limb(lerp(hip, knee, 0.75), knee, 0.09, 0.09, skin);
-      limb(knee, foot, 0.09, 0.07, kit.socks);
-      limb(foot, [foot[0] + (down ? -0.1 : 0.14), foot[1], 0.06], 0.07, 0.06, 0x2a2e3c);
+      limb(hip, lerp(hip, knee, 0.75), 0.13, 0.125, gear ? 0x30364a : kit.shorts);
+      limb(lerp(hip, knee, 0.75), knee, gear ? 0.125 : 0.09, gear ? 0.12 : 0.09, gear ? 0x30364a : skin);
+      limb(knee, foot, gear ? 0.12 : 0.09, gear ? 0.09 : 0.07, gear ? 0x30364a : kit.socks);
+      limb(foot, [foot[0] + (down ? -0.1 : 0.14), foot[1], 0.06], 0.07, 0.06, gear ? 0xf5f5f5 : 0x2a2e3c);
       continue;
     }
     if (kit.gown) { limb([0.05 + (moving ? Math.cos(ph + (side > 0 ? 0 : Math.PI)) * 0.16 : 0), side * 0.09, 0.06], [0.2 + (moving ? Math.cos(ph + (side > 0 ? 0 : Math.PI)) * 0.16 : 0), side * 0.09, 0.05], 0.06, 0.05, 0x8f0f1c); continue; }
@@ -204,7 +197,7 @@ function render(spec: SpriteSpec): Canvas {
 
   // Kädet ja maila
   const hands: Record<string, V> = {};
-  if (keeper) for (const s of [-1, 1]) hands[s] = s === tilt ? [0.25, s * 0.82, dive!.high ? 1.15 : 0.3] : [0.3, s * (0.46 - Math.abs(tilt) * 0.1), 0.62 + breathe];
+  if (body) { hands[1] = body.hands[1]; hands[-1] = body.hands[-1]; if (throwing && !spec.save) { hands[1] = gloveAt(throwing, 0); hands[-1] = throwing === 'ball' ? [0.34, -0.3, 0.6] : [0.34, -0.42, 0.44]; } }
   else if (sit && arm === 'rage') for (const s of [-1, 1]) hands[s] = [0.34, s * 0.4, hipZ + (s > 0 === (frame % 2 > 0) ? 1.05 : 0.5)];
   else if (sit) for (const s of [-1, 1]) hands[s] = spec.team === 'staff' ? [0.44, s * 0.17, 0.72] : [0.36, s * 0.13, 0.57]; // toimitsijan kädet ovat pöydällä
   else if (floor) {
@@ -240,6 +233,10 @@ function render(spec: SpriteSpec): Canvas {
     const pump = Math.sin(ph * 2) * 0.05;
     if (!gear) { limb([0.05, -0.36, hipZ + 0.3], [0.7, -0.44, 0.08], 0.034, 0.034, kit.stick); limb([0.7, -0.44, 0.06], [0.95, -0.4, 0.06], 0.055, 0.05, kit.blade); }
     hands[-1] = [0.12, -0.37, hipZ + 0.14]; hands[1] = [0.22, 0.62, hipZ + 0.32 + pump];
+  } else if (gear && throwing) {
+    // Avaus: pallo oikeassa kädessä, vasen osoittaa heiton suuntaan tai on tukena edessä
+    hands[1] = gloveAt(throwing, kneel ? 0.5 : 1);
+    hands[-1] = throwing === 'high' ? [0.5, -0.2, hipZ + 0.72] : throwing === 'top' ? [0.3, -0.34, hipZ + 0.3] : throwing === 'ball' ? [0.34, -0.2, hipZ + 0.2] : [-0.1, -0.42, hipZ + 0.16];
   } else if (gear) {
     // Maalivahdilla ei ole mailaa
     for (const s of [-1, 1]) hands[s] = arm === 'cheer' ? [0.1, s * 0.36, hipZ + 1.1 + (frame % 2) * 0.05] : [moving ? -s * Math.cos(ph) * 0.3 + 0.12 : 0.1, s * 0.34, hipZ + 0.02];
@@ -284,10 +281,10 @@ function render(spec: SpriteSpec): Canvas {
 
   // Selkänumero, kun selkä on katsojaan päin
   if ((spec.team === 'home' || spec.team === 'away') && !sit && pose !== 'down' && !flat && !floor && sa < -0.6) {
-    const p = project([lean - 0.2, 0, hipZ + 0.42]), t = String(number), tx = Math.round(p[0] - (t.length * 4 - 1) / 2), ty = Math.round(p[1] - 2);
+    const p = project([lean - 0.2, cs, hipZ + 0.42]), t = String(number), tx = Math.round(p[0] - (t.length * 4 - 1) / 2), ty = Math.round(p[1] - 2);
     // Kuviollisessa paidassa numero on yksivärisellä pohjalla
     if (!gear && kit.pattern !== 'plain') buf.rect(tx - 1, ty - 1, t.length * 4 + 1, 7, kit.jersey);
-    buf.text(t, tx, ty, gear ? 0x1c2030 : kit.digit);
+    if (!body || Math.abs(cs) < 0.3) buf.text(t, tx, ty, gear ? 0x1c2030 : kit.digit);
   }
 
   // Tumma ääriviiva
